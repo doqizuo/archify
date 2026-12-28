@@ -24,6 +24,7 @@ const icons = {
   expand: icon('M9.5 2.5h4v4M13.5 2.5 9.5 6.5M6.5 13.5h-4v-4M2.5 13.5l4-4'),
   close: icon('M4 4l8 8M12 4l-8 8'),
   export: icon('M8 2.5v7M5 6.5l3 3 3-3M3 11v2.5h10V11'),
+  pin: icon('M9.8 2.8l3.4 3.4-1.2 1.2-.8-.2-2.2 2.2.4 2.1-1.1 1.1-2.5-2.5-3 3-.8-.8 3-3-2.5-2.5 1.1-1.1 2.1.4 2.2-2.2-.2-.8z'),
 };
 // The Archify symbol (docs/assets/archify-mark.svg), for the favicon and the colophon.
 const mark = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 400 360" fill="none"><path d="M151 94 81 164C67 178 60 191 60 212V248H97V212C97 204 100 199 106 193L179 120Z" fill="#0856F5"/><path d="M238 135C252 132 261 126 270 116L321 167C334 180 339 194 339 213V248H303V213C303 204 300 199 294 193Z" fill="#1DBBB7"/><rect x="146" y="16" width="110" height="104" rx="30" fill="#0856F5"/><rect x="18" y="238" width="110" height="104" rx="28" fill="#0856F5"/><rect x="274" y="238" width="108" height="104" rx="28" fill="#1DBBB7"/></svg>';
@@ -205,7 +206,9 @@ export function renderExplainer(document, options = {}) {
   const readerScripts = renderExplainerReaderScripts(chunkNames);
   const followId = 'explainer-follow-up-';
   const count = '<span data-count>0</span>';
+  const sourceEditCount = '<span data-source-edit-count>0</span>';
   const followButton = enableFollowUps ? `<button type="button" class="tool-button" aria-controls="${followId}list" aria-expanded="false" hidden><span>${pick(`View follow-ups (${count})`,`查看追问（${count}）`,`檢視追問（${count}）`)}</span></button>` : '';
+  const sourceNotesButton = hasSources ? `<button type="button" class="tool-button" data-source-edits-toggle aria-controls="explainer-source-drawer" aria-expanded="false" hidden><span>${pick(`${escape(words.messages.sourceEditedButton)} (${sourceEditCount})`,`${escape(words.messages.sourceEditedButton)}（${sourceEditCount}）`,`${escape(words.messages.sourceEditedButton)}（${sourceEditCount}）`)}</span></button>` : '';
   const followDialogs = enableFollowUps ? `<div class="interactive follow-up-controls"><section id="${followId}list" class="follow-up-list" data-follow-up-ui hidden aria-label="${pick('View follow-ups','查看追问','檢視追問')}">
     <header><h2>${pick('Follow-ups','追问','追問')}</h2><p class="follow-up-status" role="status"></p><button type="button">${pick('Copy all follow-ups','复制全部追问','複製全部追問')}</button><button type="button">${words.close}</button></header><div></div>
   </section>
@@ -239,21 +242,55 @@ export function renderExplainer(document, options = {}) {
     <button type="button" data-walk="next">${words.next} →</button><span class="walk-text" aria-live="polite"></span>
     <button type="button" data-walk="end">${words.end}</button>
   </div></template>` : '';
-  const sourceCard = hasSources ? `<div class="source-card" role="group" aria-label="${escape(words.messages.sourceDetails)}" hidden>
-    <header><span class="source-icon" aria-hidden="true">
+  const sourceCard = hasSources ? `<div class="interactive source-drawer-host"><aside id="explainer-source-drawer" class="source-card" role="group" aria-label="${escape(words.messages.sourceDetails)}" hidden>
+    <div class="source-ide-topbar" data-source-ide-topbar>
+      <div class="source-ide-tabs" data-source-ide-tabs role="tablist"></div>
+      <div class="source-drawer-controls">
+        <span class="source-node-nav" data-source-node-nav hidden>
+          <button type="button" class="source-mini-btn" data-source-nav="prev" aria-label="${escape(words.messages.sourcePrevNode)}" title="${escape(words.messages.sourcePrevNode)}">←</button>
+          <span class="source-nav-pos" data-source-nav-pos></span>
+          <button type="button" class="source-mini-btn" data-source-nav="next" aria-label="${escape(words.messages.sourceNextNode)}" title="${escape(words.messages.sourceNextNode)}">→</button>
+        </span>
+        <button type="button" class="source-icon-btn" data-source-pin aria-pressed="false" aria-label="${escape(words.messages.sourcePin)}" title="${escape(words.messages.sourcePin)}">${icons.pin}</button>
+        <button type="button" class="source-icon-btn" data-source-close aria-label="${escape(words.close)}" title="${escape(words.close)}">${icons.close}</button>
+      </div>
+    </div>
+    <header class="source-drawer-header"><span class="source-icon" aria-hidden="true">
       <svg viewBox="0 0 16 16" data-source-kind="code" hidden=""><path d="M5.5 5 2.5 8l3 3M10.5 5l3 3-3 3M9 3.5 7 12.5"/></svg>
       <svg viewBox="0 0 16 16" data-source-kind="web" hidden=""><path d="M8 2a6 6 0 1 0 0 12A6 6 0 0 0 8 2zM2 8h12M8 2c1.7 1.6 2.5 3.6 2.5 6S9.7 12.4 8 14C6.3 12.4 5.5 10.4 5.5 8S6.3 3.6 8 2z"/></svg>
       <svg viewBox="0 0 16 16" data-source-kind="note" hidden=""><path d="M4 2.5h5.5l2.5 2.5v8.5H4zM9.5 2.5V5H12M6 8h4M6 10.5h4"/></svg>
     </span><span class="source-head"><b></b><span class="source-where"></span></span><span class="source-number"></span></header>
-    <p class="source-note source-content"></p><pre><code></code></pre><p class="source-note"></p>
+    <div class="source-ide-toolbar" data-source-ide-toolbar hidden>
+      <button type="button" class="source-mini-btn" data-source-comment title="${escape(words.messages.sourceCommentLine)} (Ctrl/⌘ + /)">${escape(words.messages.sourceCommentLine)}</button>
+      <button type="button" class="source-mini-btn" data-source-diff aria-pressed="false">${escape(words.messages.sourceDiff)}</button>
+      <button type="button" class="source-mini-btn" data-source-reset disabled>${escape(words.messages.sourceReset)}</button>
+      <button type="button" class="source-mini-btn" data-source-copy>${escape(words.messages.sourceCopy)}</button>
+    </div>
+    <p class="source-note source-content" hidden></p>
+    <div class="source-ide-shell" data-source-ide-shell hidden>
+      <div class="source-ide-gutter" data-source-ide-gutter aria-hidden="true"></div>
+      <div class="source-ide-stage">
+        <div class="source-ide-active-line" data-source-ide-active-line></div>
+        <pre class="source-ide-highlight" aria-hidden="true"><code></code></pre>
+        <textarea class="source-ide-textarea" data-source-ide-textarea spellcheck="false" autocomplete="off" autocorrect="off" autocapitalize="off" wrap="off" aria-label="${escape(words.messages.sourceEditorLabel)}"></textarea>
+      </div>
+    </div>
+    <div class="source-ide-diff" data-source-ide-diff hidden></div>
+    <p class="source-note" data-source-fallback-note hidden></p>
+    <div class="source-ide-status" data-source-ide-status hidden>
+      <span data-source-cursor></span>
+      <span data-source-line-count></span>
+      <span data-source-dirty></span>
+    </div>
     <footer>
-      <a>${escape(words.messages.readParagraph)} ↗</a>
-      <span class="source-pin">${escape(words.messages.sourcePinned)} <code></code></span>
-      <a target="_blank" rel="noopener noreferrer">${escape(words.messages.openSource)} ↗</a>
+      <a data-source-link="paragraph">${escape(words.messages.readParagraph)} ↗</a>
+      <span class="source-pin" data-source-link="pin">${escape(words.messages.sourcePinned)} <code></code></span>
+      <button type="button" class="source-footer-btn" data-source-open-viewer hidden>${escape(words.messages.sourceOpenViewer)} ↗</button>
+      <a data-source-link="website" target="_blank" rel="noopener noreferrer">${escape(words.messages.openSource)} ↗</a>
     </footer>
-  </div>` : '';
+  </aside></div>` : '';
   const exportItems = enableExport ? `<p class="menu-label" role="presentation">${words.image}</p>${[['png','PNG'],['webp','WebP'],['jpeg','JPG']].map(([format,label],index)=>`<button type="button" role="menuitem" tabindex="-1" data-export-image="${format}" aria-label="${words.image} ${label}">${icons.image}<span>${label}</span><small>${words.imageHints[index]}</small></button>`).join('')}<hr role="separator">` : '';
-  return `<!doctype html>\n<html lang="${escape(locale)}" data-style="${escape(document.meta.style || 'clean')}" data-archify-artifact="explainer" data-artifact="${escape(document.meta.id)}" data-revision="${revision}"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="color-scheme" content="light dark"><meta name="generator" content="archify ${escape(archifyVersion)}"><meta name="description" content="${escape(document.answer.summary)}"><title>${escape(titleText)} · Archify</title><link rel="icon" type="image/svg+xml" href="${favicon}"><style>${css}</style><style id="explainer-image-style" media="not all">${imageCss}</style>${softwareNoticesHtml}</head><body><a class="skip-link" href="#board">${pick('Skip to content','跳至正文','跳至本文')}</a><div class="shell"><header class="masthead" data-title="${escape(titleText)}"><h1>${titleHtml}</h1><div class="tools interactive"><div class="theme-controls" role="group" aria-label="${pick('Theme','主题','主題')}">${['auto','light','dark'].map(theme=>`<button type="button" data-theme-choice="${theme}" aria-pressed="${theme === 'auto'}">${words[theme]}</button>`).join('')}</div><div class="tool-menu style-menu"><button type="button" class="tool-button" data-style-toggle aria-haspopup="menu" aria-expanded="false" aria-label="${words.style}"><span class="style-swatch" data-swatch="${escape(document.meta.style || 'clean')}"></span><span data-style-label>${words.styles[document.meta.style || 'clean']}</span>${icons.chevron}</button><div class="menu-options style-options" role="menu" aria-label="${words.style}" hidden>${['clean','editorial','product','swiss'].map(style=>`<button type="button" role="menuitemradio" aria-checked="${style === (document.meta.style || 'clean')}" data-style-choice="${style}" tabindex="-1"><span class="style-swatch" data-swatch="${style}"></span><span>${words.styles[style]}</span>${icons.check}</button>`).join('')}</div></div><div class="tool-menu export-menu"><button type="button" class="tool-button" data-export-toggle aria-haspopup="menu" aria-expanded="false">${icons.export}<span>${words.export}</span>${icons.chevron}</button><div class="menu-options" role="menu" aria-label="${words.export}" hidden>${exportItems}<button type="button" role="menuitem" tabindex="-1" data-print>${icons.print}<span>${words.print}</span></button></div></div>${followButton}</div></header><main id="board"><div class="board">${panels}</div></main><footer>${footnotesHtml}<section class="sources"><h2>${words.sources}</h2><ol>${sourceList}</ol></section>${colophon}</footer></div><dialog class="viewer-dialog" id="diagram-dialog" aria-labelledby="diagram-dialog-title"><header><h2 id="diagram-dialog-title"></h2><button type="button" class="viewer-close" data-close-diagram>${icons.close}<span>${words.close}</span><kbd>Esc</kbd></button></header><p class="dialog-loading" role="status">${words.loading}</p></dialog>${followDialogs}${sourceCard}${walkBar}${imageDefinitions}<div id="toast" role="status" aria-live="polite"></div><script type="application/json" id="archify-explainer-prepared">${json(packPageBundle(page))}</script><script type="application/json" id="explainer-manifest">${json(manifest)}</script><script type="application/json" id="explainer-reader-words">${json(words)}</script>${readerScripts}</body></html>`;
+  return `<!doctype html>\n<html lang="${escape(locale)}" data-style="${escape(document.meta.style || 'clean')}" data-archify-artifact="explainer" data-artifact="${escape(document.meta.id)}" data-revision="${revision}"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="color-scheme" content="light dark"><meta name="generator" content="archify ${escape(archifyVersion)}"><meta name="description" content="${escape(document.answer.summary)}"><title>${escape(titleText)} · Archify</title><link rel="icon" type="image/svg+xml" href="${favicon}"><style>${css}</style><style id="explainer-image-style" media="not all">${imageCss}</style>${softwareNoticesHtml}</head><body><a class="skip-link" href="#board">${pick('Skip to content','跳至正文','跳至本文')}</a><div class="shell"><header class="masthead" data-title="${escape(titleText)}"><h1>${titleHtml}</h1><div class="tools interactive"><div class="theme-controls" role="group" aria-label="${pick('Theme','主题','主題')}">${['auto','light','dark'].map(theme=>`<button type="button" data-theme-choice="${theme}" aria-pressed="${theme === 'auto'}">${words[theme]}</button>`).join('')}</div><div class="tool-menu style-menu"><button type="button" class="tool-button" data-style-toggle aria-haspopup="menu" aria-expanded="false" aria-label="${words.style}"><span class="style-swatch" data-swatch="${escape(document.meta.style || 'clean')}"></span><span data-style-label>${words.styles[document.meta.style || 'clean']}</span>${icons.chevron}</button><div class="menu-options style-options" role="menu" aria-label="${words.style}" hidden>${['clean','editorial','product','swiss'].map(style=>`<button type="button" role="menuitemradio" aria-checked="${style === (document.meta.style || 'clean')}" data-style-choice="${style}" tabindex="-1"><span class="style-swatch" data-swatch="${style}"></span><span>${words.styles[style]}</span>${icons.check}</button>`).join('')}</div></div><div class="tool-menu export-menu"><button type="button" class="tool-button" data-export-toggle aria-haspopup="menu" aria-expanded="false">${icons.export}<span>${words.export}</span>${icons.chevron}</button><div class="menu-options" role="menu" aria-label="${words.export}" hidden>${exportItems}<button type="button" role="menuitem" tabindex="-1" data-print>${icons.print}<span>${words.print}</span></button></div></div>${followButton}${sourceNotesButton}</div></header><main id="board"><div class="board">${panels}</div></main><footer>${footnotesHtml}<section class="sources"><h2>${words.sources}</h2><ol>${sourceList}</ol></section>${colophon}</footer></div><dialog class="viewer-dialog" id="diagram-dialog" aria-labelledby="diagram-dialog-title"><header><h2 id="diagram-dialog-title"></h2><button type="button" class="viewer-close" data-close-diagram>${icons.close}<span>${words.close}</span><kbd>Esc</kbd></button></header><p class="dialog-loading" role="status">${words.loading}</p></dialog>${followDialogs}${sourceCard}${walkBar}${imageDefinitions}<div id="toast" role="status" aria-live="polite"></div><script type="application/json" id="archify-explainer-prepared">${json(packPageBundle(page))}</script><script type="application/json" id="explainer-manifest">${json(manifest)}</script><script type="application/json" id="explainer-reader-words">${json(words)}</script>${readerScripts}</body></html>`;
 }
 
 // Native check filenames refer to disposable build files, not reader resources.

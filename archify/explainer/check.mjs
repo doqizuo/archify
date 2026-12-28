@@ -487,14 +487,27 @@ function deepEqualPlainJson(a, b) {
   return false;
 }
 
-function matchesKnownReaderWordsLocale(val, langAttr, requiresMessages) {
+const SOURCE_DRAWER_MESSAGE_KEYS = new Set([
+  'sourcePin', 'sourceUnpin', 'sourcePrevNode', 'sourceNextNode', 'sourceOpenViewer',
+  'sourceCommentLine', 'sourceDiff', 'sourceReset', 'sourceCopy', 'sourceCopied',
+  'sourceSaved', 'sourceResetDone', 'sourceModified', 'sourceUnmodified', 'sourceCursor',
+  'sourceLineCount', 'sourceNoDiff', 'sourceEditedButton', 'sourceEditorLabel',
+]);
+
+function matchesKnownReaderWordsLocale(val, langAttr, requiresMessages, requiresSourceDrawer = false) {
   if (!isPlainObject(val)) return false;
   const { facts, messages, ...rest } = val;
   if (facts !== undefined && (!isPlainObject(facts) || Object.keys(facts).length > 0)) return false;
   const expectedKey = explainerLocaleKey(langAttr);
   const { messages: expected, ...legacy } = EXPLAINER_READER_WORDS[expectedKey];
-  return deepEqualPlainJson(rest, legacy)
-    && (messages === undefined ? !requiresMessages : deepEqualPlainJson(messages, expected));
+  if (!deepEqualPlainJson(rest, legacy)) return false;
+  if (messages === undefined) return !requiresMessages;
+  if (deepEqualPlainJson(messages, expected)) return true;
+  if (requiresSourceDrawer) return false;
+  const historicalExpected = Object.fromEntries(
+    Object.entries(expected).filter(([key]) => !SOURCE_DRAWER_MESSAGE_KEYS.has(key)),
+  );
+  return deepEqualPlainJson(messages, historicalExpected);
 }
 
 function isSafeReaderWordsObject(val) {
@@ -957,9 +970,10 @@ export function checkExplainerHtml(html, {
       s => /\binnerHTML\b/.test(s.text || '') && /\bwords\s*\./.test(s.text || ''),
     );
     const requiresMessages = readerScripts.some(s => /\bmessages\.diagramScroll\b/.test(s.text || ''));
+    const requiresSourceDrawer = scripts.some(s => isExecutableInlineJsScript(s) && /\bmessages\.sourceCommentLine\b/.test(s.text || ''));
     if (wordsPayload && (!isSafeReaderWordsObject(wordsPayload)
       || ((hasInterpolatingWordsReader || requiresMessages)
-        && !matchesKnownReaderWordsLocale(wordsPayload, rootAttrs?.lang, requiresMessages)))) {
+        && !matchesKnownReaderWordsLocale(wordsPayload, rootAttrs?.lang, requiresMessages, requiresSourceDrawer)))) {
       issue(
         'reader-words',
         'The embedded reader dictionary contains missing or unsafe entries.',

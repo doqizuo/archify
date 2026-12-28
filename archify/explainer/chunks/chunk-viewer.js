@@ -124,10 +124,13 @@ window.__archifyRegisterChunk('viewer', ctx => {
     } else if (data.kind === viewerProtocol+'escape') closeViewer();
   });
   all('[data-open-diagram]').forEach(button=>button.addEventListener('click',()=>openViewer(button.dataset.openDiagram,'',button)));
-  // A node clicked in the preview opens the interactive view focused on it, with its links.
+  // A node clicked in the preview opens the interactive view focused on it, unless it carries a bound source
+  // (in which case chunk-sources opens the right-side source drawer; Shift/Alt+click still opens the full Viewer).
   all('.diagram-preview').forEach(preview=>preview.addEventListener('click',event=>{
     const node = event.target.closest('[data-node-id]'), block = preview.closest('.block');
-    if (node) openViewer(block.id,`focus=${encodeURIComponent(node.dataset.nodeId)}`,node.hasAttribute('tabindex') ? node : block.querySelector('[data-open-diagram]'));
+    if (!node) return;
+    if (node.dataset.hasSourceCode === 'true' && !event.shiftKey && !event.altKey) return;
+    openViewer(block.id,`focus=${encodeURIComponent(node.dataset.nodeId)}`,node.hasAttribute('tabindex') ? node : block.querySelector('[data-open-diagram]'));
   }));
   // One spotlight for every text-to-diagram link: the named nodes and edges stay lit, the rest dims.
   const previewOf = id => byId(id)?.querySelector('.diagram-preview');
@@ -189,6 +192,7 @@ window.__archifyRegisterChunk('viewer', ctx => {
   }
   ctx.spotlight = spotlight;
   ctx.targetOf = targetOf;
+  ctx.openViewer = openViewer;
   ctx.onThemeChange(() => { if (viewer?.ready) sendViewer(); });
   linkTerms();
 });
