@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { inspectPublicHtml, inspectNativeViewer } from '../archify/explainer/browser-check.mjs';
 import { chrome, pool, dir, artifact, formalDocument, pageValue } from './helpers/explainer-browser.mjs';
 
-test('clicking flow nodes opens VS Code-style right-side editable source drawer with comment toggle, diff, reset and persistence', { skip: !chrome }, async () => {
+test('clicking flow nodes opens independent multi-block source notebook with read-only code blocks, snippet extraction, reordering, Markdown export and persistence', { skip: !chrome }, async () => {
   const { renderExplainer } = await import('../archify/explainer/render.mjs');
   const { compileExplainerDiagram, prepareExplainerDiagrams } = await import('../archify/explainer/diagrams.mjs');
 
@@ -16,7 +16,7 @@ test('clicking flow nodes opens VS Code-style right-side editable source drawer 
     },
   };
   const doc = formalDocument();
-  doc.meta.id = 'source-drawer-ide';
+  doc.meta.id = 'source-drawer-notebook';
   doc.meta.locale = 'zh-CN';
   doc.sources = [
     { id: 'srcA', title: 'Validate input', path: 'src/orders.ts', lines: [20, 41] },
@@ -41,7 +41,7 @@ test('clicking flow nodes opens VS Code-style right-side editable source drawer 
   }];
 
   const preparedDiagrams = await prepareExplainerDiagrams(doc, { baseDir: dir, quality: 'showcase' });
-  const file = artifact('source-drawer-ide', renderExplainer(doc, { preparedDiagrams, preparedSources, sourceText: JSON.stringify(doc) }));
+  const file = artifact('source-drawer-notebook', renderExplainer(doc, { preparedDiagrams, preparedSources, sourceText: JSON.stringify(doc) }));
   const browser = await pool.acquire();
 
   try {
@@ -49,7 +49,7 @@ test('clicking flow nodes opens VS Code-style right-side editable source drawer 
     const measured = await inspectPublicHtml(browser, { artifactPath: file, width: 1440, height: 900, keyboard: false });
     assert.deepEqual(measured.consoleErrors, []);
 
-    // 1. Clicking a source-backed flow node opens & pins the right-side IDE drawer with full 22 lines & file tabs.
+    // 1. Clicking a source-backed flow node opens & pins the right-side drawer with ONLY the read-only source block (no pre-filled AI notes).
     const opened = await pageValue(browser, `(() => {
       const node = document.querySelector('#order-flow [data-node-id="check"]');
       node.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true }));
@@ -63,9 +63,11 @@ test('clicking flow nodes opens VS Code-style right-side editable source drawer 
         leftEdge: box.left,
         innerWidth,
         title: card.querySelector('.source-head b').textContent,
-        gutterCount: card.querySelectorAll('.source-ide-gutter-line').length,
-        hasLine22: card.querySelector('pre code').textContent.includes('stepA_22'),
-        tabs: [...card.querySelectorAll('.source-ide-tab')].map(t => t.textContent.trim()),
+        blockKinds: [...card.querySelectorAll('[data-nb-block]')].map(el => el.dataset.nbKind),
+        lineCount: card.querySelectorAll('[data-source-code-body] .source-code-ln').length,
+        sourceCodeText: card.querySelector('pre code').textContent,
+        codeBlockHasTextarea: Boolean(card.querySelector('[data-nb-kind="source"] textarea')),
+        tabs: [...card.querySelectorAll('.source-nb-tab')].map(t => t.textContent.trim()),
         navPos: card.querySelector('[data-source-nav-pos]').textContent,
         nodeActive: node.classList.contains('is-source-active'),
       };
@@ -75,13 +77,15 @@ test('clicking flow nodes opens VS Code-style right-side editable source drawer 
     assert.equal(opened.modalOpen, false);
     assert.ok(opened.rightEdge >= opened.innerWidth - 20 && opened.leftEdge > opened.innerWidth / 2, `drawer should dock on right side: ${JSON.stringify(opened)}`);
     assert.equal(opened.title, '校验参数');
-    assert.equal(opened.gutterCount, 22);
-    assert.equal(opened.hasLine22, true);
+    assert.deepEqual(opened.blockKinds, ['source']);
+    assert.equal(opened.lineCount, 22);
+    assert.equal(opened.sourceCodeText, linesA);
+    assert.equal(opened.codeBlockHasTextarea, false, 'source code block must remain strictly read-only');
     assert.deepEqual(opened.tabs, ['orders.ts', 'store.ts']);
     assert.equal(opened.navPos, '1 / 2');
     assert.equal(opened.nodeActive, true);
 
-    // 2. Hovering another node while pinned must NOT overwrite the pinned IDE drawer.
+    // 2. Hovering another node while pinned must NOT overwrite the pinned drawer.
     const afterHover = await pageValue(browser, `(() => {
       const saveNode = document.querySelector('#order-flow [data-node-id="save"]');
       saveNode.dispatchEvent(new MouseEvent('mouseenter', { bubbles: true }));
@@ -89,80 +93,127 @@ test('clicking flow nodes opens VS Code-style right-side editable source drawer 
     })()`);
     assert.equal(afterHover, '校验参数');
 
-    // 3. Direct editing + Ctrl+/ line comment updates highlighted code, gutter line count, diff view & node marker.
-    const edited = await pageValue(browser, `(() => {
-      const ta = document.querySelector('.source-card [data-source-ide-textarea]');
-      ta.focus();
-      ta.setSelectionRange(0, 0);
-      ta.setRangeText('// 校验订单幂等键\\n', 0, 0, 'end');
-      ta.dispatchEvent(new Event('input', { bubbles: true }));
-      // Also toggle comment on line 2 using Ctrl+/
-      const line2Start = ta.value.indexOf('const stepA_1');
-      ta.setSelectionRange(line2Start + 2, line2Start + 2);
-      ta.dispatchEvent(new KeyboardEvent('keydown', { key: '/', ctrlKey: true, bubbles: true }));
+    // 3. Add a note ABOVE the source block, select lines L22-L25 to extract a read-only snippet block,
+    //    write a follow-up note below the snippet, and move the snippet ABOVE the full source block.
+    const composed = await pageValue(browser, `(() => {
+      const card = document.querySelector('.source-card');
+      // Add note above source block.
+      card.querySelector('[data-nb-add-top]').click();
+      const topTa = card.querySelector('[data-nb-kind="note"] textarea');
+      topTa.value = '先记录整体思路：参数校验在落库前完成。';
+      topTa.dispatchEvent(new Event('input', { bubbles: true }));
+
+      // Select lines 22..25 inside the read-only source block (click 22, Shift+click 25).
+      card.querySelector('.source-code-ln[data-source-line="22"]').click();
+      card.querySelector('.source-code-ln[data-source-line="25"]').dispatchEvent(
+        new MouseEvent('click', { bubbles: true, cancelable: true, shiftKey: true }),
+      );
+      const selectedRows = card.querySelectorAll('[data-source-code-body] .source-code-row[data-selected="true"]').length;
+
+      // Extract read-only snippet block + trailing note block.
+      card.querySelector('[data-source-extract-quote]').click();
+      const noteInputs = [...card.querySelectorAll('[data-nb-kind="note"] textarea')];
+      const followTa = noteInputs[noteInputs.length - 1];
+      followTa.value = '重点拆解 L22–L25 这四步校验。';
+      followTa.dispatchEvent(new Event('input', { bubbles: true }));
+
+      // Move the extracted quote block UP so it sits above the full source block.
+      card.querySelector('[data-nb-kind="quote"] [data-block-action="move-up"]').click();
+
+      // Collapse the full source block, then click the quote block's range pill to jump & re-expand it.
+      card.querySelector('[data-nb-kind="source"] [data-block-action="toggle-collapse"]').click();
+      const collapsedBeforeJump = card.querySelector('[data-source-code-body]').classList.contains('is-collapsed');
+      card.querySelector('[data-quote-jump="22-25"]').click();
+      const collapsedAfterJump = card.querySelector('[data-source-code-body]').classList.contains('is-collapsed');
+
       const node = document.querySelector('#order-flow [data-node-id="check"]');
-      const toggle = document.querySelector('[data-source-edits-toggle]');
-      document.querySelector('.source-card [data-source-diff]').click();
-      const diffAdded = document.querySelectorAll('.source-card .source-diff-row[data-kind="add"]').length;
-      document.querySelector('.source-card [data-source-diff]').click();
+      const toggle = document.querySelector('[data-source-notes-toggle]');
+      const quoteBlock = card.querySelector('[data-nb-kind="quote"]');
       return {
-        gutterCount: document.querySelectorAll('.source-card .source-ide-gutter-line').length,
-        hasCommentToken: Boolean(document.querySelector('.source-card .source-tok-cmt')),
-        line2Commented: ta.value.split('\\n')[1].startsWith('// const stepA_1'),
-        nodeMarked: node.classList.contains('has-source-edits'),
+        selectedRows,
+        blockKinds: [...card.querySelectorAll('[data-nb-block]')].map(el => el.dataset.nbKind),
+        quoteStart: quoteBlock.dataset.quoteStart,
+        quoteEnd: quoteBlock.dataset.quoteEnd,
+        quoteText: quoteBlock.querySelector('code').textContent,
+        fullSourceUnchanged: card.querySelector('pre code').textContent,
+        collapsedBeforeJump,
+        collapsedAfterJump,
+        nodeMarked: node.classList.contains('has-source-notes'),
         toggleVisible: !toggle.hidden,
-        toggleCount: toggle.querySelector('[data-source-edit-count]').textContent,
-        resetEnabled: !document.querySelector('.source-card [data-source-reset]').disabled,
-        diffAdded,
+        toggleCount: toggle.querySelector('[data-source-note-count]').textContent,
+        clearEnabled: !card.querySelector('[data-source-clear]').disabled,
+        exportedMd: window.ArchifyExplainer.sourceDrawer.exportMarkdown('srcA'),
       };
     })()`);
-    assert.equal(edited.gutterCount, 23);
-    assert.equal(edited.hasCommentToken, true);
-    assert.equal(edited.line2Commented, true);
-    assert.equal(edited.nodeMarked, true);
-    assert.equal(edited.toggleVisible, true);
-    assert.equal(edited.toggleCount, '1');
-    assert.equal(edited.resetEnabled, true);
-    assert.equal(edited.diffAdded, 2);
+    assert.equal(composed.selectedRows, 4);
+    assert.deepEqual(composed.blockKinds, ['note', 'quote', 'source', 'note']);
+    assert.equal(composed.quoteStart, '22');
+    assert.equal(composed.quoteEnd, '25');
+    assert.equal(composed.quoteText, [
+      'const stepA_3 = validate(3);',
+      'const stepA_4 = validate(4);',
+      'const stepA_5 = validate(5);',
+      'const stepA_6 = validate(6);',
+    ].join('\n'));
+    assert.equal(composed.fullSourceUnchanged, linesA, 'writing notes and extracting snippets must never modify the source text');
+    assert.equal(composed.collapsedBeforeJump, true);
+    assert.equal(composed.collapsedAfterJump, false);
+    assert.equal(composed.nodeMarked, true);
+    assert.equal(composed.toggleVisible, true);
+    assert.equal(composed.toggleCount, '1');
+    assert.equal(composed.clearEnabled, true);
+    assert.ok(composed.exportedMd.includes('先记录整体思路'), 'Markdown export includes top note');
+    assert.ok(composed.exportedMd.includes('src/orders.ts:L22–L25'), 'Markdown export includes snippet range');
+    assert.ok(composed.exportedMd.includes('const stepA_3 = validate(3);'), 'Markdown export includes snippet lines');
+    assert.ok(composed.exportedMd.indexOf('先记录整体思路') < composed.exportedMd.indexOf('src/orders.ts:L22–L25'), 'Markdown export preserves block order');
+    assert.ok(composed.exportedMd.indexOf('src/orders.ts:L22–L25') < composed.exportedMd.indexOf('重点拆解'), 'Markdown export preserves trailing note order');
 
-    // 4. Clicking file tab switches to node 2 (store.ts), edits persist across reload, and Reset restores original code.
+    // 4. Clicking file tab switches to node 2 (store.ts).
     const tabSwitched = await pageValue(browser, `(() => {
-      document.querySelector('.source-card .source-ide-tab[data-ide-tab-node="save"]').click();
+      document.querySelector('.source-card .source-nb-tab[data-nb-tab-node="save"]').click();
       return {
         title: document.querySelector('.source-card .source-head b').textContent,
         navPos: document.querySelector('[data-source-nav-pos]').textContent,
+        blockKinds: [...document.querySelectorAll('.source-card [data-nb-block]')].map(el => el.dataset.nbKind),
       };
     })()`);
     assert.equal(tabSwitched.title, '写入落库');
     assert.equal(tabSwitched.navPos, '2 / 2');
+    assert.deepEqual(tabSwitched.blockKinds, ['source']);
 
-    // 5. Reloading preserves saved source edits via localStorage.
+    // 5. Reloading preserves independent multi-block notebooks via localStorage without altering frozen source.
     await inspectPublicHtml(browser, { artifactPath: file, width: 1440, height: 900, keyboard: false });
     const reloaded = await pageValue(browser, `(() => {
-      const edits = window.ArchifyExplainer.sourceDrawer.getEdits();
+      const notes = window.ArchifyExplainer.sourceDrawer.getNotes();
       return {
-        hasSrcA: Boolean(edits.srcA && edits.srcA.includes('校验订单幂等键')),
-        toggleVisible: !document.querySelector('[data-source-edits-toggle]').hidden,
-        checkMarked: document.querySelector('#order-flow [data-node-id="check"]').classList.contains('has-source-edits'),
+        blockKinds: notes.srcA?.blocks?.map(b => b.kind),
+        topNoteText: notes.srcA?.blocks?.[0]?.text,
+        quoteRange: notes.srcA?.blocks?.[1] ? [notes.srcA.blocks[1].startLine, notes.srcA.blocks[1].endLine] : null,
+        toggleVisible: !document.querySelector('[data-source-notes-toggle]').hidden,
+        checkMarked: document.querySelector('#order-flow [data-node-id="check"]').classList.contains('has-source-notes'),
       };
     })()`);
-    assert.equal(reloaded.hasSrcA, true);
+    assert.deepEqual(reloaded.blockKinds, ['note', 'quote', 'source', 'note']);
+    assert.equal(reloaded.topNoteText, '先记录整体思路：参数校验在落库前完成。');
+    assert.deepEqual(reloaded.quoteRange, [22, 25]);
     assert.equal(reloaded.toggleVisible, true);
     assert.equal(reloaded.checkMarked, true);
 
-    // 6. Reset button restores original committed Git source.
-    const afterReset = await pageValue(browser, `(() => {
+    // 6. Clear notes resets only the independent notebook while keeping original source untouched.
+    const afterClear = await pageValue(browser, `(() => {
       document.querySelector('#order-flow [data-node-id="check"]').dispatchEvent(new MouseEvent('click', { bubbles: true }));
-      document.querySelector('.source-card [data-source-reset]').click();
+      document.querySelector('.source-card [data-source-clear]').click();
       return {
-        editKeys: Object.keys(window.ArchifyExplainer.sourceDrawer.getEdits()),
-        gutterCount: document.querySelectorAll('.source-card .source-ide-gutter-line').length,
-        toggleHidden: document.querySelector('[data-source-edits-toggle]').hidden,
+        noteKeys: Object.keys(window.ArchifyExplainer.sourceDrawer.getNotes()),
+        blockKinds: [...document.querySelectorAll('.source-card [data-nb-block]')].map(el => el.dataset.nbKind),
+        sourceText: document.querySelector('.source-card pre code').textContent,
+        toggleHidden: document.querySelector('[data-source-notes-toggle]').hidden,
       };
     })()`);
-    assert.deepEqual(afterReset.editKeys, []);
-    assert.equal(afterReset.gutterCount, 22);
-    assert.equal(afterReset.toggleHidden, true);
+    assert.deepEqual(afterClear.noteKeys, []);
+    assert.deepEqual(afterClear.blockKinds, ['source']);
+    assert.equal(afterClear.sourceText, linesA);
+    assert.equal(afterClear.toggleHidden, true);
 
     // 7. Drawer footer button still opens the full interactive Viewer focused on the active node.
     await pageValue(browser, `document.querySelector('.source-card [data-source-open-viewer]').click()`);
@@ -178,7 +229,7 @@ test('clicking flow nodes opens VS Code-style right-side editable source drawer 
   }
 });
 
-test('source drawer keeps caret line, highlighted text and gutter aligned at bottom/right scroll, trailing newline and IME composition', { skip: !chrome }, async () => {
+test('read-only source block keeps line numbers aligned with code rows at bottom scroll and preserves horizontal overflow contract', { skip: !chrome }, async () => {
   const { renderExplainer } = await import('../archify/explainer/render.mjs');
   const { compileExplainerDiagram, prepareExplainerDiagrams } = await import('../archify/explainer/diagrams.mjs');
 
@@ -229,94 +280,43 @@ test('source drawer keeps caret line, highlighted text and gutter aligned at bot
     const measured = await inspectPublicHtml(browser, { artifactPath: file, width: 1440, height: 900, keyboard: false });
     assert.deepEqual(measured.consoleErrors, []);
 
-    const alignment = await pageValue(browser, `(() => {
-      // Simulate classic 15px horizontal & vertical scrollbar tracks inside --hide-scrollbars headless Chrome
-      // so textarea.clientHeight/clientWidth are 15px smaller than the stage, reproducing scrollbar clamping.
-      const style = document.createElement('style');
-      style.textContent = '.source-ide-textarea{border-right:15px solid transparent!important;border-bottom:15px solid transparent!important}';
-      document.head.appendChild(style);
-
+    const result = await pageValue(browser, `(() => {
       document.querySelector('#align-flow [data-node-id="step1"]').dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true }));
-      const ta = document.querySelector('.source-card [data-source-ide-textarea]');
-      const pre = document.querySelector('.source-card pre.source-ide-highlight');
-      const codeEl = pre.firstElementChild;
-      const gutter = document.querySelector('.source-card [data-source-ide-gutter]');
-      const activeLine = document.querySelector('.source-card [data-source-ide-active-line]');
-      const stageRect = document.querySelector('.source-card .source-ide-stage').getBoundingClientRect();
+      const card = document.querySelector('.source-card');
+      const body = card.querySelector('[data-source-code-body]');
+      const pre = card.querySelector('pre.source-code-pre');
+      body.scrollTop = body.scrollHeight;
 
-      ta.focus();
-      ta.setSelectionRange(ta.value.length, ta.value.length);
-      ta.scrollTop = ta.scrollHeight;
-      ta.scrollLeft = 0;
-      ta.dispatchEvent(new Event('scroll'));
+      const ln358 = body.querySelector('.source-code-ln[data-source-line="358"]');
+      const row358 = body.querySelector('.source-code-row[data-source-line="358"]');
+      const lnRect = ln358.getBoundingClientRect();
+      const rowRect = row358.getBoundingClientRect();
 
-      const gutterLines = gutter.querySelectorAll('.source-ide-gutter-line');
-      const lastGutter = gutterLines[gutterLines.length - 1];
-      const lastGutterRect = lastGutter.getBoundingClientRect();
-      const activeLineRect = activeLine.getBoundingClientRect();
-
-      const walker = document.createTreeWalker(codeEl, NodeFilter.SHOW_TEXT);
-      let lastText = null;
-      while (walker.nextNode()) lastText = walker.currentNode;
-      const idx = lastText.nodeValue.lastIndexOf('将');
-      const range = document.createRange();
-      range.setStart(lastText, idx);
-      range.setEnd(lastText, idx + 1);
-      const charRect = range.getBoundingClientRect();
-
-      // Horizontal scroll alignment at far right of wide line 10.
-      ta.scrollTop = 0;
-      ta.scrollLeft = ta.scrollWidth;
-      ta.dispatchEvent(new Event('scroll'));
-      const hDelta = (stageRect.left - codeEl.getBoundingClientRect().left) - ta.scrollLeft;
-
-      // Trailing newline must not add a phantom extra line to the highlight layer.
-      ta.value = ta.value + '\\n';
-      ta.setSelectionRange(ta.value.length, ta.value.length);
+      // Add a multi-line Chinese note below the source block and verify auto-resize (no hidden overflow)
+      // and that the full source code block preserves its bottom scroll position.
+      const scrollBeforeAdd = body.scrollTop;
+      card.querySelector('[data-nb-add-bottom]').click();
+      const ta = card.querySelector('[data-nb-kind="note"] textarea');
+      ta.value = '第一行中文笔记\\n第二行：确认第 358 行逻辑\\n第三行：完全不改动源码';
       ta.dispatchEvent(new Event('input', { bubbles: true }));
-      ta.scrollTop = ta.scrollHeight;
-      ta.scrollLeft = 0;
-      ta.dispatchEvent(new Event('scroll'));
-      const afterNlGutterLines = gutter.querySelectorAll('.source-ide-gutter-line');
-      const afterNlGutterRect = afterNlGutterLines[afterNlGutterLines.length - 1].getBoundingClientRect();
-      const afterNlActiveRect = activeLine.getBoundingClientRect();
-      const afterNlHeightDelta = codeEl.getBoundingClientRect().height - ta.scrollHeight;
-
-      // IME Enter during composition on an indented line must not be intercepted for auto-indent.
-      const beforeImeVal = ta.value + '  abc';
-      ta.value = beforeImeVal;
-      ta.setSelectionRange(ta.value.length, ta.value.length);
-      const imeEvent = new KeyboardEvent('keydown', { key: 'Enter', isComposing: true, bubbles: true, cancelable: true });
-      ta.dispatchEvent(imeEvent);
+      const liveBody = card.querySelector('[data-source-code-body]');
+      const livePre = card.querySelector('pre.source-code-pre');
 
       return {
-        scrollbarInsetH: ta.offsetHeight - ta.clientHeight,
-        scrollbarInsetV: ta.offsetWidth - ta.clientWidth,
-        lastLineNum: lastGutter.textContent,
-        lastLineActive: lastGutter.dataset.active,
-        gutterDelta: Math.abs(lastGutterRect.top - activeLineRect.top),
-        charInsideActiveLine: charRect.top >= activeLineRect.top - 1 && charRect.bottom <= activeLineRect.bottom + 1,
-        hDelta: Math.abs(hDelta),
-        afterNlGutterDelta: Math.abs(afterNlGutterRect.top - afterNlActiveRect.top),
-        afterNlHeightDelta: Math.abs(afterNlHeightDelta),
-        imePrevented: imeEvent.defaultPrevented,
-        imeValueUnchanged: ta.value === beforeImeVal,
+        preOverflowsHorizontally: livePre.scrollWidth > livePre.clientWidth,
+        scrollPreserved: liveBody.scrollTop === scrollBeforeAdd && scrollBeforeAdd > 0,
+        verticalDelta: Math.abs(lnRect.top - rowRect.top),
+        row358Text: row358.textContent,
+        noteHeightFitsContent: ta.clientHeight >= ta.scrollHeight - 2,
       };
     })()`);
 
-    assert.equal(alignment.scrollbarInsetH, 15);
-    assert.equal(alignment.scrollbarInsetV, 15);
-    assert.equal(alignment.lastLineNum, '358');
-    assert.equal(alignment.lastLineActive, 'true');
-    assert.ok(alignment.gutterDelta <= 1, `gutter and active line should align vertically: ${JSON.stringify(alignment)}`);
-    assert.equal(alignment.charInsideActiveLine, true, `rendered glyph should sit inside the active line band: ${JSON.stringify(alignment)}`);
-    assert.ok(alignment.hDelta <= 1, `horizontal scroll should stay aligned at far right: ${JSON.stringify(alignment)}`);
-    assert.ok(alignment.afterNlGutterDelta <= 1, `trailing newline gutter should align with active line: ${JSON.stringify(alignment)}`);
-    assert.ok(alignment.afterNlHeightDelta <= 1, `trailing newline should not add phantom height: ${JSON.stringify(alignment)}`);
-    assert.equal(alignment.imePrevented, false, 'IME composition Enter must not be intercepted');
-    assert.equal(alignment.imeValueUnchanged, true, 'IME composition Enter must not inject indent text');
+    assert.equal(result.preOverflowsHorizontally, true);
+    assert.equal(result.scrollPreserved, true, 'adding a note block must keep the read-only source block scrolled at the same line');
+    assert.ok(result.verticalDelta <= 1, `gutter line 358 and code row 358 must align: ${JSON.stringify(result)}`);
+    assert.equal(result.row358Text, '  将');
+    assert.equal(result.noteHeightFitsContent, true, 'note textarea should auto-grow to fit multi-line Chinese input');
   } finally {
     await browser.close();
   }
 });
-

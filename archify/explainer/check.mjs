@@ -489,9 +489,14 @@ function deepEqualPlainJson(a, b) {
 
 const SOURCE_DRAWER_MESSAGE_KEYS = new Set([
   'sourcePin', 'sourceUnpin', 'sourcePrevNode', 'sourceNextNode', 'sourceOpenViewer',
-  'sourceCommentLine', 'sourceDiff', 'sourceReset', 'sourceCopy', 'sourceCopied',
-  'sourceSaved', 'sourceResetDone', 'sourceModified', 'sourceUnmodified', 'sourceCursor',
-  'sourceLineCount', 'sourceNoDiff', 'sourceEditedButton', 'sourceEditorLabel',
+  'sourceAddNote', 'sourceAddNoteAbove', 'sourceAddNoteBelow', 'sourceNotePlaceholder',
+  'sourceNoteLabel', 'sourceReadOnlyBadge', 'sourceFullCodeLabel', 'sourceQuoteLabel',
+  'sourceSelectHint', 'sourceSelectedLines', 'sourceExtractQuote', 'sourceCancelSelect',
+  'sourceCollapse', 'sourceExpand', 'sourceMoveUp', 'sourceMoveDown', 'sourceInsertBelow',
+  'sourceRemoveBlock', 'sourceCopy', 'sourceCopySelected', 'sourceCopyNotes',
+  'sourceExportAllNotes', 'sourceClearNotes', 'sourceCopied', 'sourceNotesSaved',
+  'sourceNotesCleared', 'sourceNoNotes', 'sourceStatusIndependent', 'sourceBlockSummary',
+  'sourceLineCount', 'sourceNotesButton',
 ]);
 
 function matchesKnownReaderWordsLocale(val, langAttr, requiresMessages, requiresSourceDrawer = false) {
@@ -970,7 +975,7 @@ export function checkExplainerHtml(html, {
       s => /\binnerHTML\b/.test(s.text || '') && /\bwords\s*\./.test(s.text || ''),
     );
     const requiresMessages = readerScripts.some(s => /\bmessages\.diagramScroll\b/.test(s.text || ''));
-    const requiresSourceDrawer = scripts.some(s => isExecutableInlineJsScript(s) && /\bmessages\.sourceCommentLine\b/.test(s.text || ''));
+    const requiresSourceDrawer = scripts.some(s => isExecutableInlineJsScript(s) && /\bmessages\.sourceAddNote\b/.test(s.text || ''));
     if (wordsPayload && (!isSafeReaderWordsObject(wordsPayload)
       || ((hasInterpolatingWordsReader || requiresMessages)
         && !matchesKnownReaderWordsLocale(wordsPayload, rootAttrs?.lang, requiresMessages, requiresSourceDrawer)))) {

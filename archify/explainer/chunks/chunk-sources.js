@@ -1,8 +1,6 @@
 window.__archifyRegisterChunk('sources', ctx => {
   const {root, prepared, byId, all, focus, showText, hoverFocus, domEl, notify, copyText, messages, formatMessage, publicApi} = ctx;
   const allowRelative = prepared.document?.meta?.allow_relative_links === true;
-  const LINE_HEIGHT = 21;
-  const PAD_TOP = 10;
 
   const KEYWORDS = new Set([
     'export', 'import', 'from', 'function', 'const', 'let', 'var', 'if', 'else',
@@ -12,8 +10,20 @@ window.__archifyRegisterChunk('sources', ctx => {
     'func', 'package', 'type', 'interface', 'true', 'false', 'null', 'undefined', 'None',
   ]);
 
-  function commentPrefixFor(filePath = '') {
-    return /\.(?:py|sh|bash|zsh|ya?ml|rb|toml|ini|conf|env|r)$/i.test(filePath) ? '# ' : '// ';
+  function isHashCommentLang(filePath = '') {
+    return /\.(?:py|sh|bash|zsh|ya?ml|rb|toml|ini|conf|env|r)$/i.test(filePath);
+  }
+
+  function fenceLangFor(filePath = '') {
+    const ext = String(filePath || '').split('.').at(-1)?.toLowerCase() || '';
+    const map = {
+      ts: 'ts', tsx: 'tsx', js: 'js', mjs: 'js', cjs: 'js', jsx: 'jsx',
+      py: 'python', go: 'go', rs: 'rust', java: 'java', kt: 'kotlin',
+      rb: 'ruby', sh: 'bash', bash: 'bash', zsh: 'bash', yml: 'yaml',
+      yaml: 'yaml', json: 'json', md: 'markdown', css: 'css', html: 'html',
+      sql: 'sql', c: 'c', h: 'c', cc: 'cpp', cpp: 'cpp', hpp: 'cpp', cs: 'csharp',
+    };
+    return map[ext] || '';
   }
 
   function escapeHtml(str) {
@@ -68,30 +78,13 @@ window.__archifyRegisterChunk('sources', ctx => {
     return out;
   }
 
-  function highlightBlock(text, hashComment = false) {
-    const html = text.split('\n').map(line => highlightLine(line, hashComment)).join('\n');
-    return text.endsWith('\n') ? `${html} ` : html;
+  function formatRange(startLine, endLine) {
+    return startLine === endLine ? `L${startLine}` : `L${startLine}–L${endLine}`;
   }
 
-  function computeLineDiff(origLines, curLines) {
-    const m = origLines.length;
-    const n = curLines.length;
-    const dp = Array.from({ length: m + 1 }, () => new Int32Array(n + 1));
-    for (let i = m - 1; i >= 0; i--) {
-      for (let j = n - 1; j >= 0; j--) {
-        dp[i][j] = origLines[i] === curLines[j] ? dp[i + 1][j + 1] + 1 : Math.max(dp[i + 1][j], dp[i][j + 1]);
-      }
-    }
-    const ops = [];
-    let i = 0, j = 0;
-    while (i < m && j < n) {
-      if (origLines[i] === curLines[j]) { ops.push({ kind: 'eq', origIdx: i, curIdx: j, text: curLines[j] }); i++; j++; }
-      else if (dp[i + 1][j] >= dp[i][j + 1]) { ops.push({ kind: 'del', origIdx: i, curIdx: -1, text: origLines[i] }); i++; }
-      else { ops.push({ kind: 'add', origIdx: -1, curIdx: j, text: curLines[j] }); j++; }
-    }
-    while (i < m) { ops.push({ kind: 'del', origIdx: i, curIdx: -1, text: origLines[i] }); i++; }
-    while (j < n) { ops.push({ kind: 'add', origIdx: -1, curIdx: j, text: curLines[j] }); j++; }
-    return ops;
+  function autoResizeTextarea(ta) {
+    ta.style.height = 'auto';
+    ta.style.height = `${Math.max(52, ta.scrollHeight)}px`;
   }
 
   function setupSourceDrawer() {
@@ -100,7 +93,7 @@ window.__archifyRegisterChunk('sources', ctx => {
     const sources = prepared.preparedSources?.sources || {};
     const docSources = prepared.document?.sources || [];
 
-    const tabsEl = card.querySelector('[data-source-ide-tabs]');
+    const tabsEl = card.querySelector('[data-source-nb-tabs]');
     const nodeNavEl = card.querySelector('[data-source-node-nav]');
     const prevNodeBtn = card.querySelector('[data-source-nav="prev"]');
     const nextNodeBtn = card.querySelector('[data-source-nav="next"]');
@@ -114,27 +107,18 @@ window.__archifyRegisterChunk('sources', ctx => {
     const locationEl = header.querySelector('.source-where');
     const citationEl = header.querySelector('.source-number');
 
-    const toolbar = card.querySelector('[data-source-ide-toolbar]');
-    const commentBtn = card.querySelector('[data-source-comment]');
-    const diffBtn = card.querySelector('[data-source-diff]');
-    const resetBtn = card.querySelector('[data-source-reset]');
-    const copyBtn = card.querySelector('[data-source-copy]');
+    const toolbar = card.querySelector('[data-source-nb-toolbar]');
+    const addNoteBtn = card.querySelector('[data-source-add-note]');
+    const copyMdBtn = card.querySelector('[data-source-copy-md]');
+    const exportAllBtn = card.querySelector('[data-source-export-all]');
+    const clearBtn = card.querySelector('[data-source-clear]');
 
     const context = card.querySelector('.source-content');
-    const ideShell = card.querySelector('[data-source-ide-shell]');
-    const gutterEl = card.querySelector('[data-source-ide-gutter]');
-    const gutterInner = gutterEl.querySelector('[data-source-ide-gutter-inner]') || gutterEl;
-    const activeLineEl = card.querySelector('[data-source-ide-active-line]');
-    const highlightPre = card.querySelector('pre.source-ide-highlight');
-    const codeEl = highlightPre.firstElementChild;
-    const textarea = card.querySelector('[data-source-ide-textarea]');
-    const diffEl = card.querySelector('[data-source-ide-diff]');
+    const canvasEl = card.querySelector('[data-source-nb-canvas]');
     const noteEl = card.querySelector('[data-source-fallback-note]');
 
-    const statusEl = card.querySelector('[data-source-ide-status]');
-    const cursorEl = card.querySelector('[data-source-cursor]');
-    const lineCountEl = card.querySelector('[data-source-line-count]');
-    const dirtyEl = card.querySelector('[data-source-dirty]');
+    const statusEl = card.querySelector('[data-source-nb-status]');
+    const summaryEl = card.querySelector('[data-source-block-summary]');
 
     const footer = card.querySelector('footer');
     const paragraphLink = footer.querySelector('[data-source-link="paragraph"]');
@@ -142,8 +126,8 @@ window.__archifyRegisterChunk('sources', ctx => {
     const openViewerBtn = footer.querySelector('[data-source-open-viewer]');
     const websiteLink = footer.querySelector('[data-source-link="website"]');
 
-    const mastheadToggle = document.querySelector('[data-source-edits-toggle]');
-    const mastheadCountEl = mastheadToggle?.querySelector('[data-source-edit-count]');
+    const mastheadToggle = document.querySelector('[data-source-notes-toggle]');
+    const mastheadCountEl = mastheadToggle?.querySelector('[data-source-note-count]');
 
     function pageAddress() {
       try {
@@ -158,9 +142,9 @@ window.__archifyRegisterChunk('sources', ctx => {
       }
     }
     const artifactId = root.dataset.artifact || 'explainer';
-    const storageKey = `archify-source-edits:v1:${JSON.stringify([artifactId, pageAddress()])}`;
+    const storageKey = `archify-source-notes:v1:${JSON.stringify([artifactId, pageAddress()])}`;
 
-    // Index source-bound diagram nodes so we can show VS Code file tabs, step between nodes, and highlight edited nodes.
+    // Index source-bound diagram nodes so we can show file tabs, step between nodes, and badge noted nodes.
     const diagramEntries = new Map();
     const nodeBySource = new Map();
     const allNodeEntries = [];
@@ -186,61 +170,136 @@ window.__archifyRegisterChunk('sources', ctx => {
     });
 
     const sourceLookup = id => (id && (sources[id] || docSources.find(entry => entry.id === id))) || {};
-    const originalTextFor = id => {
+    const sourceLinesFor = id => {
       const src = sourceLookup(id);
-      return src.path && typeof src.text === 'string' ? src.text : '';
+      if (!src.path || typeof src.text !== 'string') return null;
+      const lines = src.text.split('\n');
+      const first = src.lines?.[0] || 1;
+      return { lines, first, last: first + lines.length - 1, source: src };
     };
 
-    // Load embedded seed edits (if any) and localStorage edits.
-    let edits = Object.create(null);
-    function sanitizeEdits(raw) {
+    let blockSeq = 1;
+    const nextBlockId = prefix => `${prefix}_${Date.now().toString(36)}_${blockSeq++}`;
+
+    function defaultBlocks() {
+      return [{ id: 'src', kind: 'source', collapsed: false }];
+    }
+
+    function sanitizeBlocks(id, rawBlocks) {
+      const info = sourceLinesFor(id);
+      if (!info) return null;
+      const list = Array.isArray(rawBlocks) ? rawBlocks : [];
+      const clean = [];
+      const seen = new Set();
+      let hasSource = false;
+      for (const raw of list) {
+        if (!raw || typeof raw !== 'object') continue;
+        if (raw.kind === 'source') {
+          if (hasSource) continue;
+          hasSource = true;
+          clean.push({ id: 'src', kind: 'source', collapsed: Boolean(raw.collapsed) });
+        } else if (raw.kind === 'note' && typeof raw.text === 'string') {
+          const bid = typeof raw.id === 'string' && raw.id && !seen.has(raw.id) ? raw.id : nextBlockId('n');
+          seen.add(bid);
+          clean.push({ id: bid, kind: 'note', text: raw.text });
+        } else if (raw.kind === 'quote' && Number.isInteger(raw.startLine) && Number.isInteger(raw.endLine)) {
+          const a = Math.max(info.first, Math.min(info.last, raw.startLine));
+          const b = Math.max(info.first, Math.min(info.last, raw.endLine));
+          const startLine = Math.min(a, b);
+          const endLine = Math.max(a, b);
+          const bid = typeof raw.id === 'string' && raw.id && !seen.has(raw.id) ? raw.id : nextBlockId('q');
+          seen.add(bid);
+          clean.push({ id: bid, kind: 'quote', startLine, endLine });
+        }
+      }
+      if (!hasSource) clean.unshift({ id: 'src', kind: 'source', collapsed: false });
+      return clean;
+    }
+
+    function isMeaningfulNotebook(blocks) {
+      if (!Array.isArray(blocks) || !blocks.length) return false;
+      return blocks.some(b =>
+        (b.kind === 'note' && b.text.trim().length > 0)
+        || b.kind === 'quote'
+        || (b.kind === 'source' && b.collapsed),
+      );
+    }
+
+    function compactForPersistence(blocks) {
+      // Keep non-empty notes, all extracted quote blocks, and the source block.
+      const pruned = blocks.filter(b => b.kind !== 'note' || b.text.trim().length > 0);
+      return isMeaningfulNotebook(pruned) ? pruned : null;
+    }
+
+    // Independent notebook store: { [sourceId]: { blocks: [...] } }. Never modifies source files.
+    let notebooks = Object.create(null);
+    function sanitizeAllNotebooks(raw) {
       const clean = Object.create(null);
       if (!raw || typeof raw !== 'object') return clean;
-      for (const [id, text] of Object.entries(raw)) {
-        const orig = originalTextFor(id);
-        if (orig && typeof text === 'string' && text !== orig) clean[id] = text;
+      for (const [id, entry] of Object.entries(raw)) {
+        const blocks = sanitizeBlocks(id, Array.isArray(entry) ? entry : entry?.blocks);
+        const persisted = blocks ? compactForPersistence(blocks) : null;
+        if (persisted) clean[id] = { blocks: persisted };
       }
       return clean;
     }
-    function loadEmbeddedEdits() {
-      const el = byId('archify-source-edits');
+    function loadEmbeddedNotes() {
+      const el = byId('archify-source-notes');
       if (!el) return Object.create(null);
       try {
         const parsed = JSON.parse(el.textContent || '{}');
-        return sanitizeEdits(parsed?.edits || parsed);
+        return sanitizeAllNotebooks(parsed?.notebooks || parsed?.notes || parsed);
       } catch {
         return Object.create(null);
       }
     }
-    function readStorageEdits() {
+    function readStorageNotes() {
       try {
         const raw = localStorage.getItem(storageKey);
         if (raw === null) return null;
         const parsed = JSON.parse(raw);
-        return sanitizeEdits(parsed?.edits || parsed);
+        return sanitizeAllNotebooks(parsed?.notebooks || parsed?.notes || parsed);
       } catch {
         return null;
       }
     }
-    function persistEdits() {
+    function persistNotebooks() {
+      const toStore = Object.create(null);
+      for (const [id, entry] of Object.entries(notebooks)) {
+        const persisted = compactForPersistence(entry.blocks);
+        if (persisted) toStore[id] = { blocks: persisted };
+      }
       try {
-        localStorage.setItem(storageKey, JSON.stringify({ version: 1, artifactId, edits }));
+        localStorage.setItem(storageKey, JSON.stringify({ version: 1, artifactId, notebooks: toStore }));
       } catch {}
     }
-    const storedEdits = readStorageEdits();
-    edits = storedEdits !== null ? storedEdits : loadEmbeddedEdits();
 
-    const currentTextFor = id => (Object.hasOwn(edits, id) ? edits[id] : originalTextFor(id));
-    const isModified = id => Boolean(id && Object.hasOwn(edits, id) && edits[id] !== originalTextFor(id));
+    const storedNotes = readStorageNotes();
+    notebooks = storedNotes !== null ? storedNotes : loadEmbeddedNotes();
+
+    function ensureBlocks(id) {
+      if (!Object.hasOwn(notebooks, id)) notebooks[id] = { blocks: defaultBlocks() };
+      return notebooks[id].blocks;
+    }
+    function hasSavedNotes(id) {
+      return Boolean(id && Object.hasOwn(notebooks, id) && isMeaningfulNotebook(notebooks[id].blocks));
+    }
+    function notedSourceIds() {
+      return Object.keys(notebooks).filter(hasSavedNotes);
+    }
 
     // Drawer runtime state.
     let hideTimer;
     let opener = null;
     let pinned = false;
-    let diffMode = false;
     let current = null; // { id, blockId, diagramId, nodeId, nodeLabel, first, source, hasCode }
     let activeNodeEl = null;
     let suppressFocusOpen = false;
+    // Line selection inside the read-only source block (1-based file line numbers).
+    let selection = null; // { anchor, start, end }
+    let dragSelecting = false;
+
+    window.addEventListener('pointerup', () => { dragSelecting = false; });
 
     function clearActiveNode() {
       if (activeNodeEl) {
@@ -264,20 +323,41 @@ window.__archifyRegisterChunk('sources', ctx => {
       pinBtn.setAttribute('aria-label', label);
     }
 
+    function updateStatusAndToolbar() {
+      const notedIds = notedSourceIds();
+      if (exportAllBtn) exportAllBtn.hidden = notedIds.length < 1;
+      if (!current?.hasCode) {
+        toolbar.hidden = true;
+        statusEl.hidden = true;
+        return;
+      }
+      toolbar.hidden = false;
+      statusEl.hidden = false;
+      const blocks = Object.hasOwn(notebooks, current.id) ? notebooks[current.id].blocks : defaultBlocks();
+      const noteCount = blocks.filter(b => b.kind === 'note' && b.text.trim().length > 0).length;
+      const quoteCount = blocks.filter(b => b.kind === 'quote').length;
+      clearBtn.disabled = !hasSavedNotes(current.id) && blocks.length <= 1;
+      const info = sourceLinesFor(current.id);
+      summaryEl.textContent = (noteCount > 0 || quoteCount > 0)
+        ? formatMessage(messages.sourceBlockSummary, noteCount, quoteCount)
+        : formatMessage(messages.sourceLineCount, info ? info.lines.length : 0);
+    }
+
     function updateBadgesAndTabs() {
-      const editedIds = Object.keys(edits);
-      const count = editedIds.length;
+      const notedIds = notedSourceIds();
+      const count = notedIds.length;
       if (mastheadCountEl) mastheadCountEl.textContent = String(count);
       if (mastheadToggle) {
         mastheadToggle.hidden = count === 0;
         mastheadToggle.setAttribute('aria-expanded', String(!card.hidden));
       }
       for (const entry of allNodeEntries) {
-        const mod = Boolean(entry.sourceId && isModified(entry.sourceId));
-        entry.node.classList.toggle('has-source-edits', mod);
-        if (mod) entry.node.dataset.sourceModified = 'true';
-        else delete entry.node.dataset.sourceModified;
+        const has = Boolean(entry.sourceId && hasSavedNotes(entry.sourceId));
+        entry.node.classList.toggle('has-source-notes', has);
+        if (has) entry.node.dataset.sourceNoted = 'true';
+        else delete entry.node.dataset.sourceNoted;
       }
+      updateStatusAndToolbar();
       renderFileTabs();
     }
 
@@ -291,15 +371,15 @@ window.__archifyRegisterChunk('sources', ctx => {
         const src = sourceLookup(entry.sourceId);
         const fileShort = src.path ? src.path.split('/').at(-1) : entry.label;
         const active = current?.nodeId === entry.nodeId;
-        const mod = isModified(entry.sourceId);
+        const noted = hasSavedNotes(entry.sourceId);
         const kids = [domEl('span', {}, fileShort)];
-        if (mod) kids.push(domEl('span', { class: 'source-ide-tab-dot', 'aria-hidden': 'true' }));
+        if (noted) kids.push(domEl('span', { class: 'source-nb-tab-dot', 'aria-hidden': 'true' }));
         const btn = domEl('button', {
           type: 'button',
           role: 'tab',
-          class: 'source-ide-tab',
+          class: 'source-nb-tab',
           'aria-selected': String(active),
-          'data-ide-tab-node': entry.nodeId,
+          'data-nb-tab-node': entry.nodeId,
           title: `${entry.label}${src.path ? ` · ${src.path}` : ''}`,
         }, ...kids);
         btn.addEventListener('click', () => {
@@ -318,7 +398,7 @@ window.__archifyRegisterChunk('sources', ctx => {
     function closeDrawer(restoreFocus = false) {
       clearTimeout(hideTimer);
       pinned = false;
-      diffMode = false;
+      selection = null;
       updatePinnedUI();
       card.hidden = true;
       clearActiveNode();
@@ -358,293 +438,544 @@ window.__archifyRegisterChunk('sources', ctx => {
     });
     closeBtn.addEventListener('click', () => closeDrawer(true));
 
-    let scrollSyncRaf = 0;
-    function scheduleScrollSync() {
-      if (scrollSyncRaf) return;
-      scrollSyncRaf = requestAnimationFrame(() => {
-        scrollSyncRaf = 0;
-        if (!card.hidden && current?.hasCode && !diffMode) syncScroll();
+    function syncSelectionUI() {
+      const selBar = canvasEl.querySelector('[data-source-selbar]');
+      const codeBody = canvasEl.querySelector('[data-source-code-body]');
+      if (!codeBody) return;
+      const start = selection ? selection.start : -1;
+      const end = selection ? selection.end : -1;
+      codeBody.querySelectorAll('.source-code-ln[data-source-line]').forEach(btn => {
+        const ln = Number(btn.dataset.sourceLine);
+        btn.setAttribute('aria-pressed', String(start > 0 && ln >= start && ln <= end));
+      });
+      codeBody.querySelectorAll('.source-code-row[data-source-line]').forEach(row => {
+        const ln = Number(row.dataset.sourceLine);
+        row.dataset.selected = String(start > 0 && ln >= start && ln <= end);
+      });
+      if (!selBar) return;
+      selBar.replaceChildren();
+      if (selection) {
+        selBar.dataset.selecting = 'true';
+        const rangeLabel = formatRange(selection.start, selection.end);
+        const lineCount = selection.end - selection.start + 1;
+        const extractBtn = domEl('button', {
+          type: 'button',
+          class: 'source-mini-btn source-mini-btn--primary',
+          'data-source-extract-quote': 'true',
+        }, messages.sourceExtractQuote);
+        extractBtn.addEventListener('click', extractSelectedQuote);
+
+        const copySelBtn = domEl('button', {
+          type: 'button',
+          class: 'source-mini-btn',
+          'data-source-copy-selected': 'true',
+        }, messages.sourceCopySelected);
+        copySelBtn.addEventListener('click', async () => {
+          const info = current && sourceLinesFor(current.id);
+          if (!info || !selection) return;
+          const text = info.lines.slice(selection.start - info.first, selection.end - info.first + 1).join('\n');
+          try { await copyText(text, true); notify(messages.sourceCopied); }
+          catch { notify(messages.snippetCopyFailed); }
+        });
+
+        const cancelBtn = domEl('button', {
+          type: 'button',
+          class: 'source-nb-act',
+          'data-source-cancel-select': 'true',
+        }, messages.sourceCancelSelect);
+        cancelBtn.addEventListener('click', () => {
+          selection = null;
+          syncSelectionUI();
+        });
+
+        selBar.append(
+          domEl('span', {}, formatMessage(messages.sourceSelectedLines, rangeLabel, lineCount)),
+          domEl('span', { class: 'source-nb-selbar-actions' }, extractBtn, copySelBtn, cancelBtn),
+        );
+      } else {
+        selBar.dataset.selecting = 'false';
+        selBar.append(domEl('span', {}, messages.sourceSelectHint));
+      }
+    }
+
+    function selectLine(ln, extend = false) {
+      pinned = true;
+      updatePinnedUI();
+      if (extend && selection) {
+        selection = {
+          anchor: selection.anchor,
+          start: Math.min(selection.anchor, ln),
+          end: Math.max(selection.anchor, ln),
+        };
+      } else if (selection && selection.start === ln && selection.end === ln) {
+        selection = null;
+      } else {
+        selection = { anchor: ln, start: ln, end: ln };
+      }
+      syncSelectionUI();
+    }
+
+    function insertNoteAt(index, initialText = '') {
+      if (!current?.hasCode) return;
+      pinned = true;
+      updatePinnedUI();
+      const blocks = ensureBlocks(current.id);
+      const block = { id: nextBlockId('n'), kind: 'note', text: initialText };
+      const at = Math.max(0, Math.min(blocks.length, index));
+      blocks.splice(at, 0, block);
+      persistNotebooks();
+      renderNotebook({ focusBlockId: block.id });
+      updateBadgesAndTabs();
+    }
+
+    function extractSelectedQuote() {
+      if (!current?.hasCode || !selection) return;
+      pinned = true;
+      updatePinnedUI();
+      const blocks = ensureBlocks(current.id);
+      const quoteBlock = {
+        id: nextBlockId('q'),
+        kind: 'quote',
+        startLine: selection.start,
+        endLine: selection.end,
+      };
+      const followNote = { id: nextBlockId('n'), kind: 'note', text: '' };
+      const srcIdx = blocks.findIndex(b => b.kind === 'source');
+      const insertAt = srcIdx >= 0 ? srcIdx + 1 : blocks.length;
+      blocks.splice(insertAt, 0, quoteBlock, followNote);
+      selection = null;
+      persistNotebooks();
+      renderNotebook({ focusBlockId: followNote.id });
+      updateBadgesAndTabs();
+    }
+
+    function moveBlock(blockId, delta) {
+      if (!current?.hasCode) return;
+      const blocks = ensureBlocks(current.id);
+      const idx = blocks.findIndex(b => b.id === blockId);
+      const nextIdx = idx + delta;
+      if (idx < 0 || nextIdx < 0 || nextIdx >= blocks.length) return;
+      pinned = true;
+      updatePinnedUI();
+      const [item] = blocks.splice(idx, 1);
+      blocks.splice(nextIdx, 0, item);
+      persistNotebooks();
+      renderNotebook();
+      updateBadgesAndTabs();
+    }
+
+    function removeBlock(blockId) {
+      if (!current?.hasCode) return;
+      const blocks = ensureBlocks(current.id);
+      const idx = blocks.findIndex(b => b.id === blockId);
+      if (idx < 0 || blocks[idx].kind === 'source') return;
+      pinned = true;
+      updatePinnedUI();
+      blocks.splice(idx, 1);
+      if (!isMeaningfulNotebook(blocks) && blocks.length === 1) delete notebooks[current.id];
+      persistNotebooks();
+      renderNotebook();
+      updateBadgesAndTabs();
+    }
+
+    function jumpToSourceRange(startLine, endLine) {
+      if (!current?.hasCode) return;
+      const blocks = ensureBlocks(current.id);
+      const srcBlock = blocks.find(b => b.kind === 'source');
+      if (srcBlock && srcBlock.collapsed) {
+        srcBlock.collapsed = false;
+        persistNotebooks();
+        renderNotebook();
+      }
+      const codeBody = canvasEl.querySelector('[data-source-code-body]');
+      if (!codeBody) return;
+      const targetRow = codeBody.querySelector(`.source-code-row[data-source-line="${startLine}"]`);
+      if (targetRow) targetRow.scrollIntoView({ block: 'center', behavior: 'smooth' });
+      codeBody.querySelectorAll('.source-code-row[data-source-line]').forEach(row => {
+        const ln = Number(row.dataset.sourceLine);
+        if (ln >= startLine && ln <= endLine) {
+          row.dataset.flash = 'true';
+          setTimeout(() => { delete row.dataset.flash; }, 900);
+        }
       });
     }
 
-    function getCursorPos() {
-      const pos = (textarea.selectionDirection === 'backward' ? textarea.selectionStart : textarea.selectionEnd) || 0;
-      const rows = textarea.value.slice(0, pos).split('\n');
-      return { rowIdx: rows.length - 1, col: rows[rows.length - 1].length + 1 };
-    }
+    function buildReadOnlyCodeBody(info, startLine, endLine, interactive) {
+      const hashComment = isHashCommentLang(info.source.path);
+      const gutter = domEl('div', { class: 'source-code-gutter', 'aria-hidden': interactive ? 'false' : 'true' });
+      // Use <pre> ONLY for the full interactive source block so `.source-card pre` always resolves to the full source.
+      const preTag = interactive ? 'pre' : 'div';
+      const pre = domEl(preTag, { class: 'source-code-pre' });
+      const code = domEl('code', {});
+      const gFrag = document.createDocumentFragment();
+      const cFrag = document.createDocumentFragment();
 
-    function updateCursorUI() {
-      if (!current?.hasCode) return;
-      const { rowIdx, col } = getCursorPos();
-      cursorEl.textContent = formatMessage(messages.sourceCursor, current.first + rowIdx, col);
-      activeLineEl.style.transform = `translateY(${PAD_TOP + rowIdx * LINE_HEIGHT - textarea.scrollTop}px)`;
-      const children = gutterInner.children;
-      for (let i = 0; i < children.length; i++) {
-        children[i].dataset.active = String(i === rowIdx);
+      const fromIdx = Math.max(0, startLine - info.first);
+      const toIdx = Math.min(info.lines.length - 1, endLine - info.first);
+      let pointerHandledLine = false;
+      for (let i = fromIdx; i <= toIdx; i++) {
+        const ln = info.first + i;
+        if (interactive) {
+          const lnBtn = domEl('button', {
+            type: 'button',
+            class: 'source-code-ln',
+            'data-source-line': String(ln),
+            'aria-pressed': 'false',
+          }, String(ln));
+          lnBtn.addEventListener('pointerdown', ev => {
+            if (ev.button !== 0) return;
+            ev.preventDefault();
+            pointerHandledLine = true;
+            dragSelecting = true;
+            selectLine(ln, ev.shiftKey);
+            setTimeout(() => { pointerHandledLine = false; }, 0);
+          });
+          lnBtn.addEventListener('pointerenter', () => {
+            if (dragSelecting) selectLine(ln, true);
+          });
+          lnBtn.addEventListener('click', ev => {
+            if (pointerHandledLine) { pointerHandledLine = false; return; }
+            selectLine(ln, ev.shiftKey);
+          });
+          lnBtn.addEventListener('keydown', ev => {
+            if (ev.key === 'Enter' || ev.key === ' ') {
+              ev.preventDefault();
+              selectLine(ln, ev.shiftKey);
+            }
+          });
+          gFrag.appendChild(lnBtn);
+        } else {
+          gFrag.appendChild(domEl('span', { class: 'source-code-ln source-code-ln--static' }, String(ln)));
+        }
+
+        const row = domEl('span', {
+          class: 'source-code-row',
+          'data-source-line': String(ln),
+        });
+        row.innerHTML = highlightLine(info.lines[i], hashComment);
+        if (i > fromIdx) cFrag.appendChild(document.createTextNode('\n'));
+        cFrag.appendChild(row);
       }
+
+      gutter.appendChild(gFrag);
+      code.appendChild(cFrag);
+      pre.appendChild(code);
+
+      const body = domEl('div', {
+        class: `source-code-body${interactive ? '' : ' source-code-body--quote'}`,
+        ...(interactive ? { 'data-source-code-body': 'true' } : {}),
+      }, gutter, pre);
+      return body;
     }
 
-    function syncScroll() {
-      const scrollTop = textarea.scrollTop;
-      const scrollLeft = textarea.scrollLeft;
-      const vBar = Math.max(0, textarea.offsetWidth - textarea.clientWidth);
-      const hBar = Math.max(0, textarea.offsetHeight - textarea.clientHeight);
-      highlightPre.style.right = `${vBar}px`;
-      highlightPre.style.bottom = `${hBar}px`;
-      activeLineEl.style.right = `${vBar}px`;
-      gutterEl.style.setProperty('--source-ide-hbar', `${hBar}px`);
-      codeEl.style.transform = `translate(${-scrollLeft}px, ${-scrollTop}px)`;
-      gutterInner.style.transform = `translateY(${-scrollTop}px)`;
-      updateCursorUI();
+    function buildBlockOrderActions(block, idx, total, extraButtons = []) {
+      const upBtn = domEl('button', {
+        type: 'button',
+        class: 'source-nb-act',
+        'data-block-action': 'move-up',
+        disabled: idx === 0,
+        title: messages.sourceMoveUp,
+        'aria-label': messages.sourceMoveUp,
+      }, '↑');
+      upBtn.addEventListener('click', () => moveBlock(block.id, -1));
+
+      const downBtn = domEl('button', {
+        type: 'button',
+        class: 'source-nb-act',
+        'data-block-action': 'move-down',
+        disabled: idx === total - 1,
+        title: messages.sourceMoveDown,
+        'aria-label': messages.sourceMoveDown,
+      }, '↓');
+      downBtn.addEventListener('click', () => moveBlock(block.id, 1));
+
+      const insertBelowBtn = domEl('button', {
+        type: 'button',
+        class: 'source-nb-act',
+        'data-block-action': 'insert-below',
+        title: messages.sourceInsertBelow,
+      }, messages.sourceInsertBelow);
+      insertBelowBtn.addEventListener('click', () => insertNoteAt(idx + 1));
+
+      const items = [upBtn, downBtn, insertBelowBtn, ...extraButtons];
+      if (block.kind !== 'source') {
+        const rmBtn = domEl('button', {
+          type: 'button',
+          class: 'source-nb-act source-nb-act--danger',
+          'data-block-action': 'remove',
+          title: messages.sourceRemoveBlock,
+          'aria-label': messages.sourceRemoveBlock,
+        }, '×');
+        rmBtn.addEventListener('click', () => removeBlock(block.id));
+        items.push(rmBtn);
+      }
+      return domEl('span', { class: 'source-nb-block-actions' }, ...items);
     }
 
-    function renderEditor(resetValue = false) {
+    function renderNotebook(opts = {}) {
       if (!current?.hasCode) {
-        toolbar.hidden = true;
-        ideShell.hidden = true;
-        diffEl.hidden = true;
-        statusEl.hidden = true;
-        codeEl.replaceChildren();
+        canvasEl.hidden = true;
+        canvasEl.replaceChildren();
+        updateStatusAndToolbar();
         return;
       }
-      const { id, first, source } = current;
-      const origText = originalTextFor(id);
-      const curText = currentTextFor(id);
-      const mod = curText !== origText;
-      const hashComment = commentPrefixFor(source.path) === '# ';
-
-      if (resetValue && textarea.value !== curText) textarea.value = curText;
-
-      toolbar.hidden = false;
-      statusEl.hidden = false;
-      commentBtn.textContent = commentPrefixFor(source.path) === '# '
-        ? messages.sourceCommentLine.replace('//', '#')
-        : messages.sourceCommentLine;
-      commentBtn.disabled = diffMode;
-      diffBtn.setAttribute('aria-pressed', String(diffMode));
-      resetBtn.disabled = !mod;
-
-      ideShell.hidden = diffMode;
-      diffEl.hidden = !diffMode;
-
-      const origLines = origText.split('\n');
-      const curLines = curText.split('\n');
-      const diffOps = mod ? computeLineDiff(origLines, curLines) : null;
-
-      lineCountEl.textContent = formatMessage(messages.sourceLineCount, curLines.length);
-      if (mod) {
-        const added = diffOps.filter(o => o.kind === 'add').length;
-        const removed = diffOps.filter(o => o.kind === 'del').length;
-        dirtyEl.textContent = formatMessage(messages.sourceModified, added, removed);
-        dirtyEl.dataset.modified = 'true';
-      } else {
-        dirtyEl.textContent = messages.sourceUnmodified;
-        dirtyEl.dataset.modified = 'false';
-      }
-
-      // Always keep highlighted <pre><code> updated (even in diff mode, preserves textContent contract).
-      codeEl.innerHTML = highlightBlock(curText, hashComment);
-
-      if (diffMode) {
-        renderDiff(diffOps, origLines, first, hashComment);
-        return;
-      }
-
-      const lineMarkers = new Map();
-      if (diffOps) {
-        for (let k = 0; k < diffOps.length; k++) {
-          const op = diffOps[k];
-          if (op.kind === 'add') {
-            lineMarkers.set(op.curIdx, k > 0 && diffOps[k - 1].kind === 'del' ? 'changed' : 'added');
-          }
-        }
-      }
-      const { rowIdx } = getCursorPos();
+      const info = sourceLinesFor(current.id);
+      if (!info) return;
+      canvasEl.hidden = false;
+      const blocks = Object.hasOwn(notebooks, current.id) ? notebooks[current.id].blocks : defaultBlocks();
       const frag = document.createDocumentFragment();
-      for (let i = 0; i < curLines.length; i++) {
-        const attrs = { class: 'source-ide-gutter-line', 'data-active': String(i === rowIdx) };
-        const mark = lineMarkers.get(i);
-        if (mark) attrs['data-diff'] = mark;
-        frag.appendChild(domEl('div', attrs, String(first + i)));
+      let focusEl = null;
+
+      // Top quick-insert slot so the user can effortlessly write notes ABOVE the source code block.
+      if (blocks[0]?.kind !== 'note') {
+        const topSlot = domEl('button', {
+          type: 'button',
+          class: 'source-nb-slot',
+          'data-nb-add-top': 'true',
+        }, messages.sourceAddNoteAbove);
+        topSlot.addEventListener('click', () => insertNoteAt(0));
+        frag.appendChild(topSlot);
       }
-      gutterInner.replaceChildren(frag);
-      syncScroll();
+
+      blocks.forEach((block, idx) => {
+        if (block.kind === 'note') {
+          const ta = domEl('textarea', {
+            class: 'source-nb-textarea',
+            rows: '2',
+            'data-nb-note-input': block.id,
+            placeholder: messages.sourceNotePlaceholder,
+            'aria-label': messages.sourceNoteLabel,
+          });
+          ta.value = block.text;
+          ta.addEventListener('input', () => {
+            pinned = true;
+            updatePinnedUI();
+            const liveBlocks = ensureBlocks(current.id);
+            const liveBlock = liveBlocks.find(b => b.id === block.id);
+            if (liveBlock) liveBlock.text = ta.value;
+            autoResizeTextarea(ta);
+            persistNotebooks();
+            updateBadgesAndTabs();
+          });
+          ta.addEventListener('keydown', ev => {
+            if ((ev.ctrlKey || ev.metaKey) && ev.key.toLowerCase() === 's') {
+              ev.preventDefault();
+              persistNotebooks();
+              notify(messages.sourceNotesSaved);
+            }
+          });
+          const head = domEl('div', { class: 'source-nb-block-head' },
+            domEl('span', { class: 'source-nb-block-meta' }, domEl('span', {}, messages.sourceNoteLabel)),
+            buildBlockOrderActions(block, idx, blocks.length),
+          );
+          const cardEl = domEl('section', {
+            class: 'source-nb-block source-nb-block--note',
+            'data-nb-block': block.id,
+            'data-nb-kind': 'note',
+          }, head, ta);
+          frag.appendChild(cardEl);
+          if (opts.focusBlockId === block.id) focusEl = ta;
+        } else if (block.kind === 'quote') {
+          const rangeLabel = formatRange(block.startLine, block.endLine);
+          const rangeBtn = domEl('button', {
+            type: 'button',
+            class: 'source-nb-range-btn',
+            'data-quote-jump': `${block.startLine}-${block.endLine}`,
+            title: `${info.source.path}:${rangeLabel}`,
+          }, `${rangeLabel} ↗`);
+          rangeBtn.addEventListener('click', () => jumpToSourceRange(block.startLine, block.endLine));
+
+          const copyBtn = domEl('button', {
+            type: 'button',
+            class: 'source-nb-act',
+            'data-block-action': 'copy-quote',
+          }, messages.sourceCopy);
+          copyBtn.addEventListener('click', async () => {
+            const snippet = info.lines.slice(block.startLine - info.first, block.endLine - info.first + 1).join('\n');
+            try { await copyText(snippet, true); notify(messages.sourceCopied); }
+            catch { notify(messages.snippetCopyFailed); }
+          });
+
+          const head = domEl('div', { class: 'source-nb-block-head' },
+            domEl('span', { class: 'source-nb-block-meta' },
+              domEl('span', {}, messages.sourceQuoteLabel),
+              rangeBtn,
+              domEl('span', { class: 'source-nb-pill source-nb-pill--ro' }, messages.sourceReadOnlyBadge),
+            ),
+            buildBlockOrderActions(block, idx, blocks.length, [copyBtn]),
+          );
+          const body = buildReadOnlyCodeBody(info, block.startLine, block.endLine, false);
+          frag.appendChild(domEl('section', {
+            class: 'source-nb-block source-nb-block--quote',
+            'data-nb-block': block.id,
+            'data-nb-kind': 'quote',
+            'data-quote-start': String(block.startLine),
+            'data-quote-end': String(block.endLine),
+          }, head, body));
+        } else if (block.kind === 'source') {
+          const collapseBtn = domEl('button', {
+            type: 'button',
+            class: 'source-nb-act',
+            'data-block-action': 'toggle-collapse',
+            'aria-expanded': String(!block.collapsed),
+          }, block.collapsed ? messages.sourceExpand : messages.sourceCollapse);
+          collapseBtn.addEventListener('click', () => {
+            pinned = true;
+            updatePinnedUI();
+            const liveBlocks = ensureBlocks(current.id);
+            const liveSrc = liveBlocks.find(b => b.kind === 'source');
+            if (liveSrc) liveSrc.collapsed = !liveSrc.collapsed;
+            persistNotebooks();
+            renderNotebook();
+            updateBadgesAndTabs();
+          });
+
+          const copyBtn = domEl('button', {
+            type: 'button',
+            class: 'source-nb-act',
+            'data-block-action': 'copy-source',
+          }, messages.sourceCopy);
+          copyBtn.addEventListener('click', async () => {
+            try { await copyText(info.source.text, true); notify(messages.sourceCopied); }
+            catch { notify(messages.snippetCopyFailed); }
+          });
+
+          const head = domEl('div', { class: 'source-nb-block-head' },
+            domEl('span', { class: 'source-nb-block-meta' },
+              domEl('span', {}, messages.sourceFullCodeLabel),
+              domEl('span', { class: 'source-nb-pill source-nb-pill--ro' }, messages.sourceReadOnlyBadge),
+              domEl('span', { class: 'source-nb-pill' }, formatMessage(messages.sourceLineCount, info.lines.length)),
+            ),
+            buildBlockOrderActions(block, idx, blocks.length, [collapseBtn, copyBtn]),
+          );
+          const selBar = domEl('div', {
+            class: 'source-nb-selbar',
+            'data-source-selbar': 'true',
+            'data-selecting': 'false',
+            ...(block.collapsed ? { hidden: '' } : {}),
+          });
+          const body = buildReadOnlyCodeBody(info, info.first, info.last, true);
+          if (block.collapsed) body.classList.add('is-collapsed');
+          frag.appendChild(domEl('section', {
+            class: 'source-nb-block source-nb-block--source',
+            'data-nb-block': block.id,
+            'data-nb-kind': 'source',
+          }, head, selBar, body));
+        }
+      });
+
+      // Bottom quick-insert slot unless the trailing block is already an empty note.
+      const lastBlock = blocks[blocks.length - 1];
+      if (!(lastBlock?.kind === 'note' && lastBlock.text.trim().length === 0)) {
+        const bottomSlot = domEl('button', {
+          type: 'button',
+          class: 'source-nb-slot',
+          'data-nb-add-bottom': 'true',
+        }, messages.sourceAddNoteBelow);
+        bottomSlot.addEventListener('click', () => insertNoteAt(blocks.length));
+        frag.appendChild(bottomSlot);
+      }
+
+      const prevSameSource = canvasEl.dataset.renderedSource === current.id;
+      const prevCanvasScroll = prevSameSource ? canvasEl.scrollTop : 0;
+      const prevCodeBody = prevSameSource ? canvasEl.querySelector('[data-source-code-body]') : null;
+      const prevCodeScrollTop = prevCodeBody ? prevCodeBody.scrollTop : 0;
+      const prevCodeScrollLeft = prevCodeBody?.querySelector('pre')?.scrollLeft || 0;
+
+      canvasEl.dataset.renderedSource = current.id;
+      canvasEl.replaceChildren(frag);
+      canvasEl.querySelectorAll('.source-nb-textarea').forEach(autoResizeTextarea);
+      if (prevSameSource) {
+        const nextCodeBody = canvasEl.querySelector('[data-source-code-body]');
+        if (nextCodeBody) {
+          nextCodeBody.scrollTop = prevCodeScrollTop;
+          const nextPre = nextCodeBody.querySelector('pre');
+          if (nextPre) nextPre.scrollLeft = prevCodeScrollLeft;
+        }
+        canvasEl.scrollTop = prevCanvasScroll;
+      }
+      syncSelectionUI();
+      updateStatusAndToolbar();
+
+      if (focusEl) {
+        focusEl.focus();
+        focusEl.scrollIntoView({ block: 'nearest' });
+      }
     }
 
-    function renderDiff(diffOps, origLines, first, hashComment) {
-      if (!diffOps || !diffOps.some(o => o.kind !== 'eq')) {
-        diffEl.replaceChildren(domEl('p', { class: 'source-diff-empty' }, messages.sourceNoDiff));
-        return;
+    function exportSourceMarkdown(id) {
+      const info = sourceLinesFor(id);
+      if (!info) return '';
+      const nodeEntry = nodeBySource.get(id);
+      const title = nodeEntry?.label || info.source.title || info.source.path || id;
+      const loc = `${info.source.path}${info.source.lines ? `:${info.source.lines.join('–')}` : ''}${info.source.revision ? ` @ ${String(info.source.revision).slice(0, 7)}` : ''}`;
+      const lang = fenceLangFor(info.source.path);
+      const blocks = Object.hasOwn(notebooks, id) ? notebooks[id].blocks : defaultBlocks();
+      const parts = [`## ${title} (\`${loc}\`)`];
+      let emittedBody = false;
+      for (const block of blocks) {
+        if (block.kind === 'note' && block.text.trim()) {
+          parts.push(block.text.trim());
+          emittedBody = true;
+        } else if (block.kind === 'quote') {
+          const rangeLabel = formatRange(block.startLine, block.endLine);
+          const snippet = info.lines.slice(block.startLine - info.first, block.endLine - info.first + 1).join('\n');
+          parts.push(`> \`${info.source.path}:${rangeLabel}\`\n\n\`\`\`${lang}\n${snippet}\n\`\`\``);
+          emittedBody = true;
+        }
       }
-      const frag = document.createDocumentFragment();
-      for (const op of diffOps) {
-        const row = domEl('div', { class: 'source-diff-row', 'data-kind': op.kind },
-          domEl('span', { class: 'source-diff-num' }, op.origIdx >= 0 ? String(first + op.origIdx) : ''),
-          domEl('span', { class: 'source-diff-num' }, op.curIdx >= 0 ? String(first + op.curIdx) : ''),
-          domEl('span', { class: 'source-diff-sign' }, op.kind === 'add' ? '+' : op.kind === 'del' ? '−' : ' '),
-        );
-        const textSpan = domEl('span', { class: 'source-diff-text' });
-        textSpan.innerHTML = highlightLine(op.text, hashComment) || ' ';
-        row.appendChild(textSpan);
-        frag.appendChild(row);
+      if (!emittedBody) {
+        parts.push(`\`\`\`${lang}\n${info.source.text}\n\`\`\``);
       }
-      diffEl.replaceChildren(frag);
+      return parts.join('\n\n');
     }
 
-    function handleCodeInput() {
+    function exportAllMarkdown() {
+      const ids = notedSourceIds();
+      if (!ids.length) return '';
+      return ids.map(exportSourceMarkdown).filter(Boolean).join('\n\n---\n\n');
+    }
+
+    addNoteBtn.addEventListener('click', () => {
       if (!current?.hasCode) return;
-      pinned = true;
-      updatePinnedUI();
-      const id = current.id;
-      const orig = originalTextFor(id);
-      if (textarea.value === orig) delete edits[id];
-      else edits[id] = textarea.value;
-      persistEdits();
-      renderEditor(false);
-      scheduleScrollSync();
-      updateBadgesAndTabs();
-    }
-
-    function replaceRange(start, end, replacement, nextStart, nextEnd) {
-      textarea.focus();
-      textarea.setSelectionRange(start, end);
-      let ok = false;
-      try { ok = document.execCommand('insertText', false, replacement); } catch { ok = false; }
-      if (!ok) textarea.setRangeText(replacement, start, end, 'end');
-      textarea.setSelectionRange(nextStart, nextEnd);
-      handleCodeInput();
-    }
-
-    function toggleComment() {
-      if (!current?.hasCode || diffMode) return;
-      const prefix = commentPrefixFor(current.source?.path);
-      const token = prefix.trim();
-      const re = new RegExp(`^(\\s*)${token.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\\s?(.*)$`);
-      const val = textarea.value;
-      const selStart = textarea.selectionStart;
-      const selEnd = textarea.selectionEnd;
-      const blockStart = val.lastIndexOf('\n', selStart - 1) + 1;
-      let blockEnd = val.indexOf('\n', selEnd);
-      if (blockEnd === -1) blockEnd = val.length;
-      if (selEnd > selStart && val[selEnd - 1] === '\n') blockEnd = selEnd - 1;
-      const lines = val.slice(blockStart, blockEnd).split('\n');
-      const nonEmpty = lines.filter(l => l.trim().length > 0);
-      const allCommented = nonEmpty.length > 0 && nonEmpty.every(l => re.test(l));
-      let dFirst = 0, dTotal = 0;
-      const updated = lines.map((line, idx) => {
-        if (allCommented) {
-          const m = line.match(re);
-          if (!m) return line;
-          const cut = line.length - (m[1].length + m[2].length);
-          if (idx === 0) dFirst = -cut;
-          dTotal -= cut;
-          return m[1] + m[2];
-        }
-        const m = line.match(/^(\s*)(.*)$/);
-        if (idx === 0) dFirst = prefix.length;
-        dTotal += prefix.length;
-        return m[1] + prefix + m[2];
-      }).join('\n');
-      const nextStart = Math.max(blockStart, selStart + dFirst);
-      const nextEnd = Math.max(nextStart, selEnd + dTotal);
-      replaceRange(blockStart, blockEnd, updated, nextStart, nextEnd);
-    }
-
-    function handleIndent(outdent) {
-      const val = textarea.value;
-      const selStart = textarea.selectionStart;
-      const selEnd = textarea.selectionEnd;
-      if (!outdent && selStart === selEnd) {
-        replaceRange(selStart, selEnd, '  ', selStart + 2, selStart + 2);
-        return;
+      const blocks = ensureBlocks(current.id);
+      const last = blocks[blocks.length - 1];
+      if (last?.kind === 'note' && !last.text.trim()) {
+        const existingTa = canvasEl.querySelector(`[data-nb-note-input="${CSS.escape(last.id)}"]`);
+        if (existingTa) { existingTa.focus(); existingTa.scrollIntoView({ block: 'nearest' }); return; }
       }
-      const blockStart = val.lastIndexOf('\n', selStart - 1) + 1;
-      let blockEnd = val.indexOf('\n', selEnd);
-      if (blockEnd === -1) blockEnd = val.length;
-      if (selEnd > selStart && val[selEnd - 1] === '\n') blockEnd = selEnd - 1;
-      const lines = val.slice(blockStart, blockEnd).split('\n');
-      let dFirst = 0, dTotal = 0;
-      const updated = lines.map((line, idx) => {
-        if (outdent) {
-          const m = line.match(/^( {1,2}|\t)/);
-          if (!m) return line;
-          const cut = m[1].length;
-          if (idx === 0) dFirst = -cut;
-          dTotal -= cut;
-          return line.slice(cut);
-        }
-        if (idx === 0) dFirst = 2;
-        dTotal += 2;
-        return '  ' + line;
-      }).join('\n');
-      const nextStart = Math.max(blockStart, selStart + dFirst);
-      const nextEnd = Math.max(nextStart, selEnd + dTotal);
-      replaceRange(blockStart, blockEnd, updated, nextStart, nextEnd);
-    }
-
-    textarea.addEventListener('input', handleCodeInput);
-    textarea.addEventListener('scroll', syncScroll);
-    textarea.addEventListener('click', syncScroll);
-    textarea.addEventListener('keyup', syncScroll);
-    textarea.addEventListener('compositionupdate', scheduleScrollSync);
-    textarea.addEventListener('compositionend', scheduleScrollSync);
-    document.addEventListener('selectionchange', () => {
-      if (!card.hidden && !diffMode && document.activeElement === textarea) syncScroll();
-    });
-    if (typeof ResizeObserver === 'function') {
-      new ResizeObserver(() => {
-        if (!card.hidden && current?.hasCode && !diffMode) syncScroll();
-      }).observe(textarea);
-    }
-    textarea.addEventListener('keydown', event => {
-      if (event.isComposing || event.keyCode === 229) return;
-      if ((event.ctrlKey || event.metaKey) && event.key === '/') {
-        event.preventDefault();
-        toggleComment();
-      } else if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 's') {
-        event.preventDefault();
-        persistEdits();
-        notify(messages.sourceSaved);
-      } else if (event.key === 'Tab') {
-        event.preventDefault();
-        handleIndent(event.shiftKey);
-      } else if (event.key === 'Enter') {
-        const pos = textarea.selectionStart;
-        const lineStart = textarea.value.lastIndexOf('\n', pos - 1) + 1;
-        const m = textarea.value.slice(lineStart, pos).match(/^(\s*)/);
-        const indent = m ? m[1] : '';
-        if (indent) {
-          event.preventDefault();
-          replaceRange(pos, textarea.selectionEnd, `\n${indent}`, pos + 1 + indent.length, pos + 1 + indent.length);
-        }
-      }
+      insertNoteAt(blocks.length);
     });
 
-    commentBtn.addEventListener('click', toggleComment);
-    diffBtn.addEventListener('click', () => {
-      if (!current?.hasCode) return;
-      pinned = true;
-      updatePinnedUI();
-      diffMode = !diffMode;
-      renderEditor(false);
-    });
-    resetBtn.addEventListener('click', () => {
-      if (!current?.hasCode || !isModified(current.id)) return;
-      delete edits[current.id];
-      persistEdits();
-      diffMode = false;
-      renderEditor(true);
-      updateBadgesAndTabs();
-      notify(messages.sourceResetDone);
-    });
-    copyBtn.addEventListener('click', async () => {
+    copyMdBtn.addEventListener('click', async () => {
       if (!current?.hasCode) return;
       try {
-        await copyText(currentTextFor(current.id), true);
+        await copyText(exportSourceMarkdown(current.id), true);
         notify(messages.sourceCopied);
       } catch {
         notify(messages.snippetCopyFailed);
       }
+    });
+
+    exportAllBtn.addEventListener('click', async () => {
+      const md = exportAllMarkdown();
+      if (!md) { notify(messages.sourceNoNotes); return; }
+      try {
+        await copyText(md, true);
+        notify(messages.sourceCopied);
+      } catch {
+        notify(messages.snippetCopyFailed);
+      }
+    });
+
+    clearBtn.addEventListener('click', () => {
+      if (!current?.hasCode) return;
+      delete notebooks[current.id];
+      selection = null;
+      persistNotebooks();
+      renderNotebook();
+      updateBadgesAndTabs();
+      notify(messages.sourceNotesCleared);
     });
 
     function updateNodeNav() {
@@ -687,8 +1018,8 @@ window.__archifyRegisterChunk('sources', ctx => {
           closeDrawer(false);
           return;
         }
-        const firstEditedId = Object.keys(edits)[0];
-        const entry = (firstEditedId && nodeBySource.get(firstEditedId)) || allNodeEntries.find(e => e.sourceId);
+        const firstNotedId = notedSourceIds()[0];
+        const entry = (firstNotedId && nodeBySource.get(firstNotedId)) || allNodeEntries.find(e => e.sourceId);
         if (entry) {
           show(entry.node, entry.sourceId, entry.blockId, {
             pin: true,
@@ -696,8 +1027,8 @@ window.__archifyRegisterChunk('sources', ctx => {
             nodeId: entry.nodeId,
             nodeLabel: entry.label,
           });
-        } else if (firstEditedId) {
-          show(mastheadToggle, firstEditedId, '', { pin: true });
+        } else if (firstNotedId) {
+          show(mastheadToggle, firstNotedId, '', { pin: true });
         }
       });
     }
@@ -736,7 +1067,7 @@ window.__archifyRegisterChunk('sources', ctx => {
       const nodeId = options.nodeId || link.dataset?.nodeId || '';
       const changed = current?.id !== id || current?.nodeId !== nodeId;
       current = { id, blockId, diagramId, nodeId, nodeLabel, first, source, hasCode };
-      if (changed) diffMode = false;
+      if (changed) selection = null;
 
       showText(noteEl, !source.path && source.text);
       if (!source.path && source.method) {
@@ -768,12 +1099,10 @@ window.__archifyRegisterChunk('sources', ctx => {
 
       setActiveNode(nodeId && link.matches?.('[data-node-id]') ? link : null);
       updateNodeNav();
-      renderEditor(true);
       card.hidden = false;
+      renderNotebook();
       card.scrollTop = 0;
-      textarea.scrollTop = 0;
-      textarea.scrollLeft = 0;
-      syncScroll();
+      canvasEl.scrollTop = 0;
       updateBadgesAndTabs();
     };
 
@@ -863,10 +1192,10 @@ window.__archifyRegisterChunk('sources', ctx => {
 
     window.addEventListener('storage', event => {
       if (event.key !== storageKey && event.key !== null) return;
-      const stored = readStorageEdits();
+      const stored = readStorageNotes();
       if (stored !== null) {
-        edits = stored;
-        if (!card.hidden) renderEditor(true);
+        notebooks = stored;
+        if (!card.hidden) renderNotebook();
         updateBadgesAndTabs();
       }
     });
@@ -888,21 +1217,26 @@ window.__archifyRegisterChunk('sources', ctx => {
         });
       },
       close: () => closeDrawer(false),
-      getEdits: () => ({ ...edits }),
-      setCode(sourceId, text) {
-        const orig = originalTextFor(sourceId);
-        if (!orig || typeof text !== 'string') return;
-        if (text === orig) delete edits[sourceId];
-        else edits[sourceId] = text;
-        persistEdits();
-        if (current?.id === sourceId && !card.hidden) renderEditor(true);
+      getNotes: () => Object.fromEntries(
+        notedSourceIds().map(id => [id, { blocks: compactForPersistence(notebooks[id].blocks).map(b => ({ ...b })) }]),
+      ),
+      setBlocks(sourceId, rawBlocks) {
+        const clean = sanitizeBlocks(sourceId, rawBlocks);
+        if (!clean) return;
+        const persisted = compactForPersistence(clean);
+        if (persisted) notebooks[sourceId] = { blocks: persisted };
+        else delete notebooks[sourceId];
+        persistNotebooks();
+        if (current?.id === sourceId && !card.hidden) renderNotebook();
         updateBadgesAndTabs();
       },
-      reset(sourceId) {
-        if (!sourceId) edits = Object.create(null);
-        else delete edits[sourceId];
-        persistEdits();
-        if (!card.hidden) renderEditor(true);
+      exportMarkdown: sourceId => (sourceId ? exportSourceMarkdown(sourceId) : exportAllMarkdown()),
+      clear(sourceId) {
+        if (!sourceId) notebooks = Object.create(null);
+        else delete notebooks[sourceId];
+        selection = null;
+        persistNotebooks();
+        if (!card.hidden) renderNotebook();
         updateBadgesAndTabs();
       },
     };

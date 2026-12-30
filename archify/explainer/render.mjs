@@ -206,9 +206,9 @@ export function renderExplainer(document, options = {}) {
   const readerScripts = renderExplainerReaderScripts(chunkNames);
   const followId = 'explainer-follow-up-';
   const count = '<span data-count>0</span>';
-  const sourceEditCount = '<span data-source-edit-count>0</span>';
+  const sourceNoteCount = '<span data-source-note-count>0</span>';
   const followButton = enableFollowUps ? `<button type="button" class="tool-button" aria-controls="${followId}list" aria-expanded="false" hidden><span>${pick(`View follow-ups (${count})`,`查看追问（${count}）`,`檢視追問（${count}）`)}</span></button>` : '';
-  const sourceNotesButton = hasSources ? `<button type="button" class="tool-button" data-source-edits-toggle aria-controls="explainer-source-drawer" aria-expanded="false" hidden><span>${pick(`${escape(words.messages.sourceEditedButton)} (${sourceEditCount})`,`${escape(words.messages.sourceEditedButton)}（${sourceEditCount}）`,`${escape(words.messages.sourceEditedButton)}（${sourceEditCount}）`)}</span></button>` : '';
+  const sourceNotesButton = hasSources ? `<button type="button" class="tool-button" data-source-notes-toggle aria-controls="explainer-source-drawer" aria-expanded="false" hidden><span>${pick(`${escape(words.messages.sourceNotesButton)} (${sourceNoteCount})`,`${escape(words.messages.sourceNotesButton)}（${sourceNoteCount}）`,`${escape(words.messages.sourceNotesButton)}（${sourceNoteCount}）`)}</span></button>` : '';
   const followDialogs = enableFollowUps ? `<div class="interactive follow-up-controls"><section id="${followId}list" class="follow-up-list" data-follow-up-ui hidden aria-label="${pick('View follow-ups','查看追问','檢視追問')}">
     <header><h2>${pick('Follow-ups','追问','追問')}</h2><p class="follow-up-status" role="status"></p><button type="button">${pick('Copy all follow-ups','复制全部追问','複製全部追問')}</button><button type="button">${words.close}</button></header><div></div>
   </section>
@@ -243,8 +243,8 @@ export function renderExplainer(document, options = {}) {
     <button type="button" data-walk="end">${words.end}</button>
   </div></template>` : '';
   const sourceCard = hasSources ? `<div class="interactive source-drawer-host"><aside id="explainer-source-drawer" class="source-card" role="group" aria-label="${escape(words.messages.sourceDetails)}" hidden>
-    <div class="source-ide-topbar" data-source-ide-topbar>
-      <div class="source-ide-tabs" data-source-ide-tabs role="tablist"></div>
+    <div class="source-nb-topbar" data-source-nb-topbar>
+      <div class="source-nb-tabs" data-source-nb-tabs role="tablist"></div>
       <div class="source-drawer-controls">
         <span class="source-node-nav" data-source-node-nav hidden>
           <button type="button" class="source-mini-btn" data-source-nav="prev" aria-label="${escape(words.messages.sourcePrevNode)}" title="${escape(words.messages.sourcePrevNode)}">←</button>
@@ -260,27 +260,18 @@ export function renderExplainer(document, options = {}) {
       <svg viewBox="0 0 16 16" data-source-kind="web" hidden=""><path d="M8 2a6 6 0 1 0 0 12A6 6 0 0 0 8 2zM2 8h12M8 2c1.7 1.6 2.5 3.6 2.5 6S9.7 12.4 8 14C6.3 12.4 5.5 10.4 5.5 8S6.3 3.6 8 2z"/></svg>
       <svg viewBox="0 0 16 16" data-source-kind="note" hidden=""><path d="M4 2.5h5.5l2.5 2.5v8.5H4zM9.5 2.5V5H12M6 8h4M6 10.5h4"/></svg>
     </span><span class="source-head"><b></b><span class="source-where"></span></span><span class="source-number"></span></header>
-    <div class="source-ide-toolbar" data-source-ide-toolbar hidden>
-      <button type="button" class="source-mini-btn" data-source-comment title="${escape(words.messages.sourceCommentLine)} (Ctrl/⌘ + /)">${escape(words.messages.sourceCommentLine)}</button>
-      <button type="button" class="source-mini-btn" data-source-diff aria-pressed="false">${escape(words.messages.sourceDiff)}</button>
-      <button type="button" class="source-mini-btn" data-source-reset disabled>${escape(words.messages.sourceReset)}</button>
-      <button type="button" class="source-mini-btn" data-source-copy>${escape(words.messages.sourceCopy)}</button>
+    <div class="source-nb-toolbar" data-source-nb-toolbar hidden>
+      <button type="button" class="source-mini-btn source-mini-btn--primary" data-source-add-note>${escape(words.messages.sourceAddNote)}</button>
+      <button type="button" class="source-mini-btn" data-source-copy-md>${escape(words.messages.sourceCopyNotes)}</button>
+      <button type="button" class="source-mini-btn" data-source-export-all hidden>${escape(words.messages.sourceExportAllNotes)}</button>
+      <button type="button" class="source-mini-btn" data-source-clear disabled>${escape(words.messages.sourceClearNotes)}</button>
     </div>
     <p class="source-note source-content" hidden></p>
-    <div class="source-ide-shell" data-source-ide-shell hidden>
-      <div class="source-ide-gutter" data-source-ide-gutter aria-hidden="true"><div class="source-ide-gutter-inner" data-source-ide-gutter-inner></div></div>
-      <div class="source-ide-stage">
-        <div class="source-ide-active-line" data-source-ide-active-line></div>
-        <pre class="source-ide-highlight" aria-hidden="true"><code></code></pre>
-        <textarea class="source-ide-textarea" data-source-ide-textarea spellcheck="false" autocomplete="off" autocorrect="off" autocapitalize="off" wrap="off" aria-label="${escape(words.messages.sourceEditorLabel)}"></textarea>
-      </div>
-    </div>
-    <div class="source-ide-diff" data-source-ide-diff hidden></div>
+    <div class="source-nb-canvas" data-source-nb-canvas hidden></div>
     <p class="source-note" data-source-fallback-note hidden></p>
-    <div class="source-ide-status" data-source-ide-status hidden>
-      <span data-source-cursor></span>
-      <span data-source-line-count></span>
-      <span data-source-dirty></span>
+    <div class="source-nb-status" data-source-nb-status hidden>
+      <span class="source-nb-independent" data-source-independent>${escape(words.messages.sourceStatusIndependent)}</span>
+      <span data-source-block-summary></span>
     </div>
     <footer>
       <a data-source-link="paragraph">${escape(words.messages.readParagraph)} ↗</a>
