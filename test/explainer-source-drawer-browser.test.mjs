@@ -177,3 +177,146 @@ test('clicking flow nodes opens VS Code-style right-side editable source drawer 
     await browser.close();
   }
 });
+
+test('source drawer keeps caret line, highlighted text and gutter aligned at bottom/right scroll, trailing newline and IME composition', { skip: !chrome }, async () => {
+  const { renderExplainer } = await import('../archify/explainer/render.mjs');
+  const { compileExplainerDiagram, prepareExplainerDiagrams } = await import('../archify/explainer/diagrams.mjs');
+
+  const lines = Array.from({ length: 357 }, (_, i) => (
+    i === 9
+      ? `const wideLine_${i + 1} = "${'overflow-segment-'.repeat(12)}";`
+      : `const line_${i + 1} = processOrder(${i + 1});`
+  ));
+  lines.push('  将');
+  const preparedSources = {
+    sources: {
+      srcLong: {
+        id: 'srcLong',
+        title: 'Long source file',
+        path: 'src/long.ts',
+        lines: [1, 358],
+        revision: '1234567890abcdef1234567890abcdef12345678',
+        text: lines.join('\n'),
+      },
+    },
+  };
+  const doc = formalDocument();
+  doc.meta.id = 'source-drawer-alignment';
+  doc.meta.locale = 'zh-CN';
+  doc.sources = [{ id: 'srcLong', title: 'Long source file', path: 'src/long.ts', lines: [1, 358] }];
+  doc.panels = [{
+    id: 'flow-panel',
+    title: '长文件对齐测试',
+    blocks: [{
+      id: 'align-flow',
+      type: 'diagram',
+      diagramType: 'workflow',
+      spec: compileExplainerDiagram('workflow', [
+        'step1 | 入口 | backend',
+        'step2 | 结束 | database',
+        'step1 > step2',
+      ], { id: 'align-flow', title: '对齐流程', locale: 'zh-CN' }),
+      nodeSources: { step1: 'srcLong' },
+    }],
+  }];
+
+  const preparedDiagrams = await prepareExplainerDiagrams(doc, { baseDir: dir, quality: 'showcase' });
+  const file = artifact('source-drawer-alignment', renderExplainer(doc, { preparedDiagrams, preparedSources, sourceText: JSON.stringify(doc) }));
+  const browser = await pool.acquire();
+
+  try {
+    await browser.resetPage();
+    const measured = await inspectPublicHtml(browser, { artifactPath: file, width: 1440, height: 900, keyboard: false });
+    assert.deepEqual(measured.consoleErrors, []);
+
+    const alignment = await pageValue(browser, `(() => {
+      // Simulate classic 15px horizontal & vertical scrollbar tracks inside --hide-scrollbars headless Chrome
+      // so textarea.clientHeight/clientWidth are 15px smaller than the stage, reproducing scrollbar clamping.
+      const style = document.createElement('style');
+      style.textContent = '.source-ide-textarea{border-right:15px solid transparent!important;border-bottom:15px solid transparent!important}';
+      document.head.appendChild(style);
+
+      document.querySelector('#align-flow [data-node-id="step1"]').dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true }));
+      const ta = document.querySelector('.source-card [data-source-ide-textarea]');
+      const pre = document.querySelector('.source-card pre.source-ide-highlight');
+      const codeEl = pre.firstElementChild;
+      const gutter = document.querySelector('.source-card [data-source-ide-gutter]');
+      const activeLine = document.querySelector('.source-card [data-source-ide-active-line]');
+      const stageRect = document.querySelector('.source-card .source-ide-stage').getBoundingClientRect();
+
+      ta.focus();
+      ta.setSelectionRange(ta.value.length, ta.value.length);
+      ta.scrollTop = ta.scrollHeight;
+      ta.scrollLeft = 0;
+      ta.dispatchEvent(new Event('scroll'));
+
+      const gutterLines = gutter.querySelectorAll('.source-ide-gutter-line');
+      const lastGutter = gutterLines[gutterLines.length - 1];
+      const lastGutterRect = lastGutter.getBoundingClientRect();
+      const activeLineRect = activeLine.getBoundingClientRect();
+
+      const walker = document.createTreeWalker(codeEl, NodeFilter.SHOW_TEXT);
+      let lastText = null;
+      while (walker.nextNode()) lastText = walker.currentNode;
+      const idx = lastText.nodeValue.lastIndexOf('将');
+      const range = document.createRange();
+      range.setStart(lastText, idx);
+      range.setEnd(lastText, idx + 1);
+      const charRect = range.getBoundingClientRect();
+
+      // Horizontal scroll alignment at far right of wide line 10.
+      ta.scrollTop = 0;
+      ta.scrollLeft = ta.scrollWidth;
+      ta.dispatchEvent(new Event('scroll'));
+      const hDelta = (stageRect.left - codeEl.getBoundingClientRect().left) - ta.scrollLeft;
+
+      // Trailing newline must not add a phantom extra line to the highlight layer.
+      ta.value = ta.value + '\\n';
+      ta.setSelectionRange(ta.value.length, ta.value.length);
+      ta.dispatchEvent(new Event('input', { bubbles: true }));
+      ta.scrollTop = ta.scrollHeight;
+      ta.scrollLeft = 0;
+      ta.dispatchEvent(new Event('scroll'));
+      const afterNlGutterLines = gutter.querySelectorAll('.source-ide-gutter-line');
+      const afterNlGutterRect = afterNlGutterLines[afterNlGutterLines.length - 1].getBoundingClientRect();
+      const afterNlActiveRect = activeLine.getBoundingClientRect();
+      const afterNlHeightDelta = codeEl.getBoundingClientRect().height - ta.scrollHeight;
+
+      // IME Enter during composition on an indented line must not be intercepted for auto-indent.
+      const beforeImeVal = ta.value + '  abc';
+      ta.value = beforeImeVal;
+      ta.setSelectionRange(ta.value.length, ta.value.length);
+      const imeEvent = new KeyboardEvent('keydown', { key: 'Enter', isComposing: true, bubbles: true, cancelable: true });
+      ta.dispatchEvent(imeEvent);
+
+      return {
+        scrollbarInsetH: ta.offsetHeight - ta.clientHeight,
+        scrollbarInsetV: ta.offsetWidth - ta.clientWidth,
+        lastLineNum: lastGutter.textContent,
+        lastLineActive: lastGutter.dataset.active,
+        gutterDelta: Math.abs(lastGutterRect.top - activeLineRect.top),
+        charInsideActiveLine: charRect.top >= activeLineRect.top - 1 && charRect.bottom <= activeLineRect.bottom + 1,
+        hDelta: Math.abs(hDelta),
+        afterNlGutterDelta: Math.abs(afterNlGutterRect.top - afterNlActiveRect.top),
+        afterNlHeightDelta: Math.abs(afterNlHeightDelta),
+        imePrevented: imeEvent.defaultPrevented,
+        imeValueUnchanged: ta.value === beforeImeVal,
+      };
+    })()`);
+
+    assert.equal(alignment.scrollbarInsetH, 15);
+    assert.equal(alignment.scrollbarInsetV, 15);
+    assert.equal(alignment.lastLineNum, '358');
+    assert.equal(alignment.lastLineActive, 'true');
+    assert.ok(alignment.gutterDelta <= 1, `gutter and active line should align vertically: ${JSON.stringify(alignment)}`);
+    assert.equal(alignment.charInsideActiveLine, true, `rendered glyph should sit inside the active line band: ${JSON.stringify(alignment)}`);
+    assert.ok(alignment.hDelta <= 1, `horizontal scroll should stay aligned at far right: ${JSON.stringify(alignment)}`);
+    assert.ok(alignment.afterNlGutterDelta <= 1, `trailing newline gutter should align with active line: ${JSON.stringify(alignment)}`);
+    assert.ok(alignment.afterNlHeightDelta <= 1, `trailing newline should not add phantom height: ${JSON.stringify(alignment)}`);
+    assert.equal(alignment.imePrevented, false, 'IME composition Enter must not be intercepted');
+    assert.equal(alignment.imeValueUnchanged, true, 'IME composition Enter must not inject indent text');
+  } finally {
+    await browser.close();
+  }
+});
+

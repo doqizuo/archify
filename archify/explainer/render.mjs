@@ -268,7 +268,7 @@ export function renderExplainer(document, options = {}) {
     </div>
     <p class="source-note source-content" hidden></p>
     <div class="source-ide-shell" data-source-ide-shell hidden>
-      <div class="source-ide-gutter" data-source-ide-gutter aria-hidden="true"></div>
+      <div class="source-ide-gutter" data-source-ide-gutter aria-hidden="true"><div class="source-ide-gutter-inner" data-source-ide-gutter-inner></div></div>
       <div class="source-ide-stage">
         <div class="source-ide-active-line" data-source-ide-active-line></div>
         <pre class="source-ide-highlight" aria-hidden="true"><code></code></pre>

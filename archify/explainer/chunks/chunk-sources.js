@@ -70,7 +70,7 @@ window.__archifyRegisterChunk('sources', ctx => {
 
   function highlightBlock(text, hashComment = false) {
     const html = text.split('\n').map(line => highlightLine(line, hashComment)).join('\n');
-    return text.endsWith('\n') ? `${html}\n ` : html;
+    return text.endsWith('\n') ? `${html} ` : html;
   }
 
   function computeLineDiff(origLines, curLines) {
@@ -123,6 +123,7 @@ window.__archifyRegisterChunk('sources', ctx => {
     const context = card.querySelector('.source-content');
     const ideShell = card.querySelector('[data-source-ide-shell]');
     const gutterEl = card.querySelector('[data-source-ide-gutter]');
+    const gutterInner = gutterEl.querySelector('[data-source-ide-gutter-inner]') || gutterEl;
     const activeLineEl = card.querySelector('[data-source-ide-active-line]');
     const highlightPre = card.querySelector('pre.source-ide-highlight');
     const codeEl = highlightPre.firstElementChild;
@@ -357,8 +358,17 @@ window.__archifyRegisterChunk('sources', ctx => {
     });
     closeBtn.addEventListener('click', () => closeDrawer(true));
 
+    let scrollSyncRaf = 0;
+    function scheduleScrollSync() {
+      if (scrollSyncRaf) return;
+      scrollSyncRaf = requestAnimationFrame(() => {
+        scrollSyncRaf = 0;
+        if (!card.hidden && current?.hasCode && !diffMode) syncScroll();
+      });
+    }
+
     function getCursorPos() {
-      const pos = textarea.selectionStart || 0;
+      const pos = (textarea.selectionDirection === 'backward' ? textarea.selectionStart : textarea.selectionEnd) || 0;
       const rows = textarea.value.slice(0, pos).split('\n');
       return { rowIdx: rows.length - 1, col: rows[rows.length - 1].length + 1 };
     }
@@ -367,17 +377,24 @@ window.__archifyRegisterChunk('sources', ctx => {
       if (!current?.hasCode) return;
       const { rowIdx, col } = getCursorPos();
       cursorEl.textContent = formatMessage(messages.sourceCursor, current.first + rowIdx, col);
-      activeLineEl.style.top = `${PAD_TOP + rowIdx * LINE_HEIGHT - textarea.scrollTop}px`;
-      const children = gutterEl.children;
+      activeLineEl.style.transform = `translateY(${PAD_TOP + rowIdx * LINE_HEIGHT - textarea.scrollTop}px)`;
+      const children = gutterInner.children;
       for (let i = 0; i < children.length; i++) {
         children[i].dataset.active = String(i === rowIdx);
       }
     }
 
     function syncScroll() {
-      highlightPre.scrollTop = textarea.scrollTop;
-      highlightPre.scrollLeft = textarea.scrollLeft;
-      gutterEl.scrollTop = textarea.scrollTop;
+      const scrollTop = textarea.scrollTop;
+      const scrollLeft = textarea.scrollLeft;
+      const vBar = Math.max(0, textarea.offsetWidth - textarea.clientWidth);
+      const hBar = Math.max(0, textarea.offsetHeight - textarea.clientHeight);
+      highlightPre.style.right = `${vBar}px`;
+      highlightPre.style.bottom = `${hBar}px`;
+      activeLineEl.style.right = `${vBar}px`;
+      gutterEl.style.setProperty('--source-ide-hbar', `${hBar}px`);
+      codeEl.style.transform = `translate(${-scrollLeft}px, ${-scrollTop}px)`;
+      gutterInner.style.transform = `translateY(${-scrollTop}px)`;
       updateCursorUI();
     }
 
@@ -450,7 +467,7 @@ window.__archifyRegisterChunk('sources', ctx => {
         if (mark) attrs['data-diff'] = mark;
         frag.appendChild(domEl('div', attrs, String(first + i)));
       }
-      gutterEl.replaceChildren(frag);
+      gutterInner.replaceChildren(frag);
       syncScroll();
     }
 
@@ -484,6 +501,7 @@ window.__archifyRegisterChunk('sources', ctx => {
       else edits[id] = textarea.value;
       persistEdits();
       renderEditor(false);
+      scheduleScrollSync();
       updateBadgesAndTabs();
     }
 
@@ -566,9 +584,20 @@ window.__archifyRegisterChunk('sources', ctx => {
 
     textarea.addEventListener('input', handleCodeInput);
     textarea.addEventListener('scroll', syncScroll);
-    textarea.addEventListener('click', updateCursorUI);
-    textarea.addEventListener('keyup', updateCursorUI);
+    textarea.addEventListener('click', syncScroll);
+    textarea.addEventListener('keyup', syncScroll);
+    textarea.addEventListener('compositionupdate', scheduleScrollSync);
+    textarea.addEventListener('compositionend', scheduleScrollSync);
+    document.addEventListener('selectionchange', () => {
+      if (!card.hidden && !diffMode && document.activeElement === textarea) syncScroll();
+    });
+    if (typeof ResizeObserver === 'function') {
+      new ResizeObserver(() => {
+        if (!card.hidden && current?.hasCode && !diffMode) syncScroll();
+      }).observe(textarea);
+    }
     textarea.addEventListener('keydown', event => {
+      if (event.isComposing || event.keyCode === 229) return;
       if ((event.ctrlKey || event.metaKey) && event.key === '/') {
         event.preventDefault();
         toggleComment();
