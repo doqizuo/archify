@@ -488,15 +488,16 @@ function deepEqualPlainJson(a, b) {
 }
 
 const SOURCE_DRAWER_MESSAGE_KEYS = new Set([
-  'sourcePin', 'sourceUnpin', 'sourcePrevNode', 'sourceNextNode', 'sourceOpenViewer',
-  'sourceAddNote', 'sourceAddNoteAbove', 'sourceAddNoteBelow', 'sourceNotePlaceholder',
-  'sourceNoteLabel', 'sourceReadOnlyBadge', 'sourceFullCodeLabel', 'sourceQuoteLabel',
-  'sourceSelectHint', 'sourceSelectedLines', 'sourceExtractQuote', 'sourceCancelSelect',
-  'sourceCollapse', 'sourceExpand', 'sourceMoveUp', 'sourceMoveDown', 'sourceInsertBelow',
-  'sourceRemoveBlock', 'sourceCopy', 'sourceCopySelected', 'sourceCopyNotes',
-  'sourceExportAllNotes', 'sourceClearNotes', 'sourceCopied', 'sourceNotesSaved',
-  'sourceNotesCleared', 'sourceNoNotes', 'sourceStatusIndependent', 'sourceBlockSummary',
-  'sourceLineCount', 'sourceNotesButton',
+  'sourcePrevNode', 'sourceNextNode', 'sourceMaximize', 'sourceRestoreWindow', 'sourceOpenViewer',
+  'sourceModeLive', 'sourceModeSource', 'sourceModeSplit', 'sourceModeReading',
+  'sourceInsertCode', 'sourceToggleLineNumbers',
+  'sourceResetCode', 'sourceResetCodeDone', 'sourceResetAll', 'sourceResetAllDone',
+  'sourceImportMd', 'sourceImported',
+  'sourceLocalFile', 'sourceOpenLocalFile', 'sourceBindLocalFile', 'sourceWriteLocalFile', 'sourceUnbindLocalFile',
+  'sourceBoundSynced', 'sourceBoundUnsaved', 'sourceFileWriteDone', 'sourceFileWriteFailed',
+  'sourceDownload', 'sourceDownloadCurrent', 'sourceDownloadEdited', 'sourceDownloadAll',
+  'sourceCopyMd', 'sourceCopy', 'sourceCopied', 'sourceSaved', 'sourceNoEdits',
+  'sourceMdPlaceholder', 'sourceStatusSaved', 'sourceNotesButton', 'sourceDropHint',
 ]);
 
 function matchesKnownReaderWordsLocale(val, langAttr, requiresMessages, requiresSourceDrawer = false) {
@@ -975,7 +976,7 @@ export function checkExplainerHtml(html, {
       s => /\binnerHTML\b/.test(s.text || '') && /\bwords\s*\./.test(s.text || ''),
     );
     const requiresMessages = readerScripts.some(s => /\bmessages\.diagramScroll\b/.test(s.text || ''));
-    const requiresSourceDrawer = scripts.some(s => isExecutableInlineJsScript(s) && /\bmessages\.sourceAddNote\b/.test(s.text || ''));
+    const requiresSourceDrawer = scripts.some(s => isExecutableInlineJsScript(s) && /\bmessages\.sourceModeLive\b/.test(s.text || ''));
     if (wordsPayload && (!isSafeReaderWordsObject(wordsPayload)
       || ((hasInterpolatingWordsReader || requiresMessages)
         && !matchesKnownReaderWordsLocale(wordsPayload, rootAttrs?.lang, requiresMessages, requiresSourceDrawer)))) {

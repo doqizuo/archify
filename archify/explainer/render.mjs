@@ -24,7 +24,10 @@ const icons = {
   expand: icon('M9.5 2.5h4v4M13.5 2.5 9.5 6.5M6.5 13.5h-4v-4M2.5 13.5l4-4'),
   close: icon('M4 4l8 8M12 4l-8 8'),
   export: icon('M8 2.5v7M5 6.5l3 3 3-3M3 11v2.5h10V11'),
-  pin: icon('M9.8 2.8l3.4 3.4-1.2 1.2-.8-.2-2.2 2.2.4 2.1-1.1 1.1-2.5-2.5-3 3-.8-.8 3-3-2.5-2.5 1.1-1.1 2.1.4 2.2-2.2-.2-.8z'),
+  code: icon('M5.5 5 2.5 8l3 3M10.5 5l3 3-3 3M9 3.5 7 12.5'),
+  reset: icon('M3.5 8a4.5 4.5 0 1 1 1.2 3.1M3.5 4.5v3.5H7'),
+  upload: icon('M8 10.5v-7M5 6.5 8 3.5l3 3M3 11v2.5h10V11'),
+  folder: icon('M2.5 4.5h4l1.5 1.5h5.5v6.5h-11z'),
 };
 // The Archify symbol (docs/assets/archify-mark.svg), for the favicon and the colophon.
 const mark = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 400 360" fill="none"><path d="M151 94 81 164C67 178 60 191 60 212V248H97V212C97 204 100 199 106 193L179 120Z" fill="#0856F5"/><path d="M238 135C252 132 261 126 270 116L321 167C334 180 339 194 339 213V248H303V213C303 204 300 199 294 193Z" fill="#1DBBB7"/><rect x="146" y="16" width="110" height="104" rx="30" fill="#0856F5"/><rect x="18" y="238" width="110" height="104" rx="28" fill="#0856F5"/><rect x="274" y="238" width="108" height="104" rx="28" fill="#1DBBB7"/></svg>';
@@ -243,41 +246,81 @@ export function renderExplainer(document, options = {}) {
     <button type="button" data-walk="end">${words.end}</button>
   </div></template>` : '';
   const sourceCard = hasSources ? `<div class="interactive source-drawer-host"><aside id="explainer-source-drawer" class="source-card" role="group" aria-label="${escape(words.messages.sourceDetails)}" hidden>
-    <div class="source-nb-topbar" data-source-nb-topbar>
-      <div class="source-nb-tabs" data-source-nb-tabs role="tablist"></div>
+    <div class="source-resize source-resize--n" data-source-resize="n"></div>
+    <div class="source-resize source-resize--s" data-source-resize="s"></div>
+    <div class="source-resize source-resize--e" data-source-resize="e"></div>
+    <div class="source-resize source-resize--w" data-source-resize="w"></div>
+    <div class="source-resize source-resize--ne" data-source-resize="ne"></div>
+    <div class="source-resize source-resize--nw" data-source-resize="nw"></div>
+    <div class="source-resize source-resize--se" data-source-resize="se"></div>
+    <div class="source-resize source-resize--sw" data-source-resize="sw"></div>
+    <div class="source-md-topbar" data-source-drag-handle>
+      <div class="source-md-tabs" data-source-md-tabs role="tablist"></div>
       <div class="source-drawer-controls">
         <span class="source-node-nav" data-source-node-nav hidden>
           <button type="button" class="source-mini-btn" data-source-nav="prev" aria-label="${escape(words.messages.sourcePrevNode)}" title="${escape(words.messages.sourcePrevNode)}">←</button>
           <span class="source-nav-pos" data-source-nav-pos></span>
           <button type="button" class="source-mini-btn" data-source-nav="next" aria-label="${escape(words.messages.sourceNextNode)}" title="${escape(words.messages.sourceNextNode)}">→</button>
         </span>
-        <button type="button" class="source-icon-btn" data-source-pin aria-pressed="false" aria-label="${escape(words.messages.sourcePin)}" title="${escape(words.messages.sourcePin)}">${icons.pin}</button>
+        <button type="button" class="source-icon-btn" data-source-maximize aria-pressed="false" aria-label="${escape(words.messages.sourceMaximize)}" title="${escape(words.messages.sourceMaximize)}">${icons.expand}</button>
         <button type="button" class="source-icon-btn" data-source-close aria-label="${escape(words.close)}" title="${escape(words.close)}">${icons.close}</button>
       </div>
     </div>
-    <header class="source-drawer-header"><span class="source-icon" aria-hidden="true">
-      <svg viewBox="0 0 16 16" data-source-kind="code" hidden=""><path d="M5.5 5 2.5 8l3 3M10.5 5l3 3-3 3M9 3.5 7 12.5"/></svg>
-      <svg viewBox="0 0 16 16" data-source-kind="web" hidden=""><path d="M8 2a6 6 0 1 0 0 12A6 6 0 0 0 8 2zM2 8h12M8 2c1.7 1.6 2.5 3.6 2.5 6S9.7 12.4 8 14C6.3 12.4 5.5 10.4 5.5 8S6.3 3.6 8 2z"/></svg>
-      <svg viewBox="0 0 16 16" data-source-kind="note" hidden=""><path d="M4 2.5h5.5l2.5 2.5v8.5H4zM9.5 2.5V5H12M6 8h4M6 10.5h4"/></svg>
-    </span><span class="source-head"><b></b><span class="source-where"></span></span><span class="source-number"></span></header>
-    <div class="source-nb-toolbar" data-source-nb-toolbar hidden>
-      <button type="button" class="source-mini-btn source-mini-btn--primary" data-source-add-note>${escape(words.messages.sourceAddNote)}</button>
-      <button type="button" class="source-mini-btn" data-source-copy-md>${escape(words.messages.sourceCopyNotes)}</button>
-      <button type="button" class="source-mini-btn" data-source-export-all hidden>${escape(words.messages.sourceExportAllNotes)}</button>
-      <button type="button" class="source-mini-btn" data-source-clear disabled>${escape(words.messages.sourceClearNotes)}</button>
+    <header class="source-drawer-header">
+      <span class="source-head"><b></b><span class="source-where"></span></span>
+      <span class="source-number"></span>
+    </header>
+    <div class="source-md-toolbar" data-source-md-toolbar hidden>
+      <div class="source-md-modes" role="group" aria-label="${pick('Editor mode','编辑模式','編輯模式')}">
+        <button type="button" class="source-mode-btn" data-md-mode="live" aria-pressed="true">${escape(words.messages.sourceModeLive)}</button>
+        <button type="button" class="source-mode-btn" data-md-mode="source" aria-pressed="false">${escape(words.messages.sourceModeSource)}</button>
+        <button type="button" class="source-mode-btn" data-md-mode="split" aria-pressed="false">${escape(words.messages.sourceModeSplit)}</button>
+        <button type="button" class="source-mode-btn" data-md-mode="reading" aria-pressed="false">${escape(words.messages.sourceModeReading)}</button>
+      </div>
+      <div class="source-md-actions">
+        <button type="button" class="source-icon-btn" data-md-insert-code aria-label="${escape(words.messages.sourceInsertCode)}" title="${escape(words.messages.sourceInsertCode)}">${icons.code}</button>
+        <button type="button" class="source-icon-btn" data-md-line-numbers aria-pressed="true" aria-label="${escape(words.messages.sourceToggleLineNumbers)}" title="${escape(words.messages.sourceToggleLineNumbers)}">#</button>
+        <button type="button" class="source-mini-btn" data-md-reset-code disabled title="${escape(words.messages.sourceResetCode)}">${icons.reset}<span>${escape(words.messages.sourceResetCode)}</span></button>
+        <button type="button" class="source-mini-btn" data-md-import title="${escape(words.messages.sourceImportMd)}">${icons.upload}<span>${escape(words.messages.sourceImportMd)}</span></button>
+        <input type="file" accept=".md,.markdown,.txt,text/markdown,text/plain" data-md-file-input hidden>
+        <div class="source-md-menu-wrap" data-md-local-wrap hidden>
+          <button type="button" class="source-mini-btn" data-md-local-toggle aria-haspopup="menu" aria-expanded="false">${icons.folder}<span>${escape(words.messages.sourceLocalFile)}</span>${icons.chevron}</button>
+          <div class="source-md-menu" role="menu" data-md-local-menu hidden>
+            <button type="button" role="menuitem" data-md-local-open>${escape(words.messages.sourceOpenLocalFile)}</button>
+            <button type="button" role="menuitem" data-md-local-bind>${escape(words.messages.sourceBindLocalFile)}</button>
+            <button type="button" role="menuitem" data-md-local-save hidden>${escape(words.messages.sourceWriteLocalFile)}</button>
+            <button type="button" role="menuitem" data-md-local-unbind hidden>${escape(words.messages.sourceUnbindLocalFile)}</button>
+          </div>
+        </div>
+        <div class="source-md-menu-wrap">
+          <button type="button" class="source-mini-btn source-mini-btn--primary" data-md-download-toggle aria-haspopup="menu" aria-expanded="false">${icons.export}<span>${escape(words.messages.sourceDownload)}</span>${icons.chevron}</button>
+          <div class="source-md-menu" role="menu" data-md-download-menu hidden>
+            <button type="button" role="menuitem" data-md-download="current">${escape(words.messages.sourceDownloadCurrent)}</button>
+            <button type="button" role="menuitem" data-md-download="edited">${escape(words.messages.sourceDownloadEdited)}</button>
+            <button type="button" role="menuitem" data-md-download="all">${escape(words.messages.sourceDownloadAll)}</button>
+            <hr role="separator">
+            <button type="button" role="menuitem" data-md-copy>${escape(words.messages.sourceCopyMd)}</button>
+            <button type="button" role="menuitem" data-md-reset-all>${escape(words.messages.sourceResetAll)}</button>
+          </div>
+        </div>
+      </div>
     </div>
     <p class="source-note source-content" hidden></p>
-    <div class="source-nb-canvas" data-source-nb-canvas hidden></div>
-    <p class="source-note" data-source-fallback-note hidden></p>
-    <div class="source-nb-status" data-source-nb-status hidden>
-      <span class="source-nb-independent" data-source-independent>${escape(words.messages.sourceStatusIndependent)}</span>
-      <span data-source-block-summary></span>
+    <div class="source-md-stage" data-source-md-stage data-mode="live" data-show-lines="true" hidden>
+      <div class="source-md-drop" data-source-md-drop hidden>${escape(words.messages.sourceDropHint)}</div>
+      <div class="source-md-live" data-source-md-live></div>
+      <textarea class="source-md-source-ta" data-source-md-source spellcheck="false" hidden></textarea>
+      <div class="source-md-preview" data-source-md-preview hidden></div>
     </div>
+    <p class="source-note" data-source-fallback-note hidden></p>
     <footer>
-      <a data-source-link="paragraph">${escape(words.messages.readParagraph)} ↗</a>
-      <span class="source-pin" data-source-link="pin">${escape(words.messages.sourcePinned)} <code></code></span>
-      <button type="button" class="source-footer-btn" data-source-open-viewer hidden>${escape(words.messages.sourceOpenViewer)} ↗</button>
-      <a data-source-link="website" target="_blank" rel="noopener noreferrer">${escape(words.messages.openSource)} ↗</a>
+      <span class="source-md-status" data-source-md-status hidden></span>
+      <span class="source-footer-links" data-source-footer-links>
+        <a data-source-link="paragraph">${escape(words.messages.readParagraph)} ↗</a>
+        <span class="source-pin" data-source-link="pin">${escape(words.messages.sourcePinned)} <code></code></span>
+        <button type="button" class="source-footer-btn" data-source-open-viewer hidden>${escape(words.messages.sourceOpenViewer)} ↗</button>
+        <a data-source-link="website" target="_blank" rel="noopener noreferrer">${escape(words.messages.openSource)} ↗</a>
+      </span>
     </footer>
   </aside></div>` : '';
   const exportItems = enableExport ? `<p class="menu-label" role="presentation">${words.image}</p>${[['png','PNG'],['webp','WebP'],['jpeg','JPG']].map(([format,label],index)=>`<button type="button" role="menuitem" tabindex="-1" data-export-image="${format}" aria-label="${words.image} ${label}">${icons.image}<span>${label}</span><small>${words.imageHints[index]}</small></button>`).join('')}<hr role="separator">` : '';
